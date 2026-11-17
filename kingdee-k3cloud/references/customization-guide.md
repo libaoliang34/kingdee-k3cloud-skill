@@ -113,7 +113,8 @@ filter_string="... AND FCustId.FName not like '%实际关键词%'"
 
 ## 六、常见配置记录模板
 
-首次探索后，将关键配置记录在这里（或添加到你的 CLAUDE.md 中）：
+首次探索后，将关键配置记录到**自己的部署笔记**里（例如本 skill 的
+`references/this-deployment.md`，该文件应加入 `.gitignore` 不要提交；或存成 Agent 的长期记忆）：
 
 ```
 # 本系统配置
@@ -149,4 +150,4 @@ filter_string="... AND FCustId.FName not like '%实际关键词%'"
 |    |      |
 ```
 
-> 建议将上述配置放入项目根目录的 `CLAUDE.md` 文件，Claude Code 会自动读取，无需每次说明。
+> 建议将上述配置写到 `references/this-deployment.md`（本地私有，加入 `.gitignore` 不提交）。后续会话加载该文件即可复用这些事实，不必每次重新做一轮元数据探索。

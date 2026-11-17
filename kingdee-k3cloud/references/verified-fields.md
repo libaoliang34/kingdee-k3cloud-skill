@@ -3,6 +3,20 @@
 所有字段均经过实际测试验证。标记 ✅ 的可直接使用，标记 ❌ 的会触发 500 错误，**禁止使用**。
 
 > **字段不确定时**：调用 `query_metadata(form_id)` 实时验证。返回结果中 `Key` = 可用字段名，`MustInput=1` = 必填，`IsViewVisible=false` = 已废弃/隐藏，`Extends` = 枚举合法值。本文件记录的是已验证的常用字段子集，不是全量字段。
+>
+> **来源分节，先看这一行再用表**：本文件是**多套部署的实测记录合并**的，各章节的
+> "已验证"指的不是同一个实例。混用会写出你自己环境必然 500 的键。
+>
+> | 章节 | 实测来源 | 用前要不要再验 |
+> |---|---|---|
+> | 一、二、三（SAL_SaleOrder 表头/表体、SAL_OUTSTOCK） | 作者部署（2026-11 实测） | 标准字段可直接用；自定义字段先验 |
+> | 四、五（STK_InStock、PUR_PurchaseOrder） | 作者部署 | 要，换部署时先 `query_metadata` |
+> | 六、八、九（STK_Inventory、BD_MATERIAL 自定义、BD_Supplier） | 作者早期客户部署（纺织业：纱线/缸号/色号） | 要，弹性字段与自定义前缀几乎必不同 |
+>
+> 判断方法：凡是 `F_JR_*` / `F_TRPN_*` 前缀、`FF100001` 这类弹性子字段、以及第 6/9/12/28
+> 列的自定义字段，都当成"需先 `query_metadata` 验一遍"的信号。
+> 每套部署的实测结论请写到**自己的**部署笔记里（例如 `references/this-deployment.md`，
+> 该文件应加入 `.gitignore`），不要把私有部署细节提交进本仓库。
 
 ---
 
@@ -87,6 +101,87 @@
 | `FStockId.FName` | 仓库名称 | |
 | `FStockLocId.FNumber` | 库位编码 | |
 | `FDeliveryDate` | 交货日期 | |
+
+> **键名随部署而变**：上表是本项目作者环境的实测结果。其他部署常见差异（都已实测踩过）：
+> 单位可能是 `FUnitID`（大写 ID，`FUnitId` 不存在）、行税额可能是 `FEntryTaxAmount`
+> 而非 `FTaxAmount`、表体仓库可能是 `FSOStockId` / `FSOStockLocalId` 而非
+> `FStockId` / `FStockLocId`、行号字段 `FSeq` 可能整个表单都没有。
+> **换部署时先用 `query_metadata("SAL_SaleOrder")` 核对，不要照搬上表。**
+
+### 销售订单默认 28 列网格（用户口径）
+
+用户问"销售订单"但没指定字段时，默认返回下面这套 28 列网格，而不是随意三列。
+"用户口径"列就是交付时 CSV / Excel 的表头顺序。
+
+| # | 用户口径 | field_keys | 实体 | 说明 |
+|---|---|---|---|---|
+| 1 | 单据类型 | `FBillTypeID.FName` | FBillHead | |
+| 2 | 单据编号 | `FBillNo` | FBillHead | |
+| 3 | 销售日期 | `FDate` | FBillHead | |
+| 4 | 单据状态 | `FDocumentStatus` | FBillHead | Z/A/B/C/D |
+| 5 | 客户 | `FCustId.FName` | FBillHead | |
+| 6 | 出库状态 | `F_BGP_OutStatus` | FBillHead | ⚠️ 自定义字段，见下 |
+| 7 | 销售组织 | `FSaleOrgId.FName` | FBillHead | |
+| 8 | 销售部门 | `FSaleDeptId.FName` | FBillHead | |
+| 9 | 区域 | `F_BGP_ASSISTANT.FDataValue` | FBillHead | ⚠️ 自定义 + 辅助资料，见下 |
+| 10 | 销售员 | `FSalerId.FName` | FBillHead | |
+| 11 | 收货方 | `FReceiveId.FName` | FBillHead | |
+| 12 | 销售方式 | `F_KDF_XSFS.FDataValue` | FBillHead | ⚠️ 自定义 + 辅助资料，见下 |
+| 13 | 商品编码 | `FMaterialId.FNumber` | FSaleOrderEntry | |
+| 14 | 商品名称 | `FMaterialId.FName` | FSaleOrderEntry | |
+| 15 | 规格型号 | `FMaterialId.FSpecification` | FSaleOrderEntry | 语义随部署变化 |
+| 16 | 存货类别 | `FMaterialId.FCategoryID` | FSaleOrderEntry | 已返回显示名，**不加 `.FName`** |
+| 17 | 销售单位 | `FUnitID.FName` | FSaleOrderEntry | 大写 `FUnitID` |
+| 18 | 数量 | `FQty` | FSaleOrderEntry | |
+| 19 | 单价 | `FPrice` | FSaleOrderEntry | |
+| 20 | 含税单价 | `FTaxPrice` | FSaleOrderEntry | |
+| 21 | 税率% | `FEntryTaxRate` | FSaleOrderEntry | |
+| 22 | 税额 | `FEntryTaxAmount` | FSaleOrderEntry | 表体无 `FTaxAmount` |
+| 23 | 金额 | `FAmount` | FSaleOrderEntry | |
+| 24 | 价税合计 | `FAllAmount` | FSaleOrderEntry | 行级，按 `FBillNo` 去重 |
+| 25 | 税额（本位币） | `FTaxAmount_LC` | FSaleOrderEntry | `IsViewVisible=false` 但可查 |
+| 26 | 金额（本位币） | `FAmount_LC` | FSaleOrderEntry | 同上 |
+| 27 | 价税合计（本位币） | `FAllAmount_LC` | FSaleOrderEntry | 同上 |
+| 28 | 分类 | `F_BGP_BigClass.FName` | FSaleOrderEntry | ⚠️ 自定义字段，见下 |
+
+⚠️ 第 6、9、12、28 列是**该公司部署的自定义字段**（前缀 `F_BGP_` / `F_KDF_`），
+其他部署几乎一定不同。换部署时用 `query_metadata("SAL_SaleOrder")` 按前缀发现，
+把映射补到自己的部署笔记里。前 5、7、8、10-27 列是金蝶标准字段，通用。
+
+**直接可用的整串（本作者部署实测跑通）：**
+
+```
+FBillTypeID.FName,FBillNo,FDate,FDocumentStatus,FCustId.FName,F_BGP_OutStatus,FSaleOrgId.FName,FSaleDeptId.FName,F_BGP_ASSISTANT.FDataValue,FSalerId.FName,FReceiveId.FName,F_KDF_XSFS.FDataValue,FMaterialId.FNumber,FMaterialId.FName,FMaterialId.FSpecification,FMaterialId.FCategoryID,FUnitID.FName,FQty,FPrice,FTaxPrice,FEntryTaxRate,FEntryTaxAmount,FAmount,FAllAmount,FTaxAmount_LC,FAmount_LC,FAllAmount_LC,F_BGP_BigClass.FName
+```
+
+**汇总会覆盖网格**：用户要的是 汇总 / 分析 / 排名 / 趋势 / 对比 时，只查计算所需的列，
+在代码里聚合，回答结论与口径，不要把 28 列原样倾倒。
+
+### 辅助资料（type 231）必须用 `.FDataValue`
+
+辅助资料字段（`BOS_ASSISTANTDATA_SELECT`，ElementType 231）的显示名后缀是
+**`.FDataValue`**，不是 `.FName`。写成 `.FName` 会得到：
+
+```
+元数据中标识为F_BGP_ASSISTANT的字段上的引用字段FName不存在
+```
+
+普通引用字段（type 127，如 `FCustId`、`FSalerId`、`FMaterialId`、`FUnitID`、
+`F_BGP_BigClass`）才用 `.FName` / `.FNumber`。判断方法：`query_metadata` 里看该字段的
+ElementType 或 `LookUpObject` 指向的是基础资料还是辅助资料。
+
+### `FMaterialId.FCategoryID` 已经返回分类显示名
+
+存货类别用 `FMaterialId.FCategoryID`，直接返回 `B156`、`RGP定制片` 这类**显示名**。
+**不要**再拼 `.FName` —— `FMaterialId.FCategoryID.FName` 是两级嵌套，会被拒绝：
+
+```
+元数据中标识为FMaterialId的字段上的引用字段FCategoryID.FName不存在
+```
+
+注意与 `BD_MATERIAL` 侧相反：在物料表单上 `FCategoryID.FName` / `FCategoryID.FNumber`
+都是可用的。另外，存货类别（`FCategoryID`）和「分类」（`F_BGP_BigClass`，业务大类）
+不是同一列。
 
 ---
 
@@ -337,7 +432,7 @@ query_metadata(form_id="BD_Customer")
 |--------|------|------|
 | `FNumber` | 物料编码 | 唯一编码 |
 | `FName` | 物料名称 | |
-| `FSpecification` | 物料成分 | ⚠️ 本部署中此字段实际存储"物料成分"，非通用"规格型号"，见下方说明 |
+| `FSpecification` | 物料成分 | ⚠️ **作者早期客户部署**中此字段存储"物料成分"；标准金蝶是"规格型号"，见下方说明 |
 | `FMaterialGroup.FName` | 物料分组 | |
 | `FBaseUnitId.FName` | 基本计量单位 | |
 | `FCreateOrgId.FName` | 创建组织 | |
@@ -351,9 +446,10 @@ query_metadata(form_id="BD_Customer")
 | `FSafeStock` | 安全库存（基本单位） | `[库存]` 子表字段 |
 | `FDefaultVendor` | 默认供应商 | `[采购]` 子表字段 |
 
-### ✅ 已验证可用字段（本部署自定义字段）
+### ✅ 已验证可用字段（作者早期客户部署自定义字段）
 
-> 以下字段为本部署特有，前缀为 `F_JR_` 或 `F_TRPN_`，其他部署不通用。
+> 以下字段为**作者早期纺织业客户部署**独有，前缀为 `F_JR_` 或 `F_TRPN_`，**不属于通用规则**。
+> 用自己的部署前先 `query_metadata("BD_MATERIAL")` 发现实际前缀。
 
 | 字段名 | 含义 | 备注 |
 |--------|------|------|
@@ -383,7 +479,9 @@ query_metadata(form_id="BD_Customer")
 
 ### ⚠️ FSpecification 字段说明
 
-标准金蝶中 `FSpecification` 通常对应"规格型号"，但**本部署已将其重命名为"物料成分"**，实际存储的是纱线成分信息（如 `45.4腈纶28锦纶26.6聚酯纤维`）。跨系统迁移时需注意此差异。
+标准金蝶中 `FSpecification` 通常对应"规格型号"，但**作者早期客户部署已将其重命名为"物料
+成分"**，实际存储的是纱线成分信息（如 `45.4腈纶28锦纶26.6聚酯纤维`）。**标准部署不一样**：
+`FMaterialId.FSpecification` 通常返回 `B/156/200/050` 这类规格文本。跨部署迁移时不要照搬这一条。
 
 ### ❌ 废弃/不存在字段
 
@@ -437,9 +535,10 @@ query_metadata(form_id="BD_Customer")
 | `FWebSite` | 公司网址（基本信息页签） | 常为空 |
 | `FContact` | 联系人（旧，基本信息页签） | 常为 null，新版联系人在子表 |
 
-### ✅ 自定义字段（本部署实测，以 F_JR_ 为前缀）
+### ✅ 自定义字段（作者部署实测，以 F_JR_ 为前缀）
 
-> 以下为本部署特有的自定义字段，其他金蝶部署的字段名可能不同，使用前请先调用 query_metadata(form_id="BD_Supplier") 验证。
+> 以下为**作者部署**特有的自定义字段，不是通用规则。其他金蝶部署的字段名必然不同，
+> 使用前先调用 query_metadata(form_id="BD_Supplier") 验证。
 
 | 字段名 | 含义 | 枚举值 |
 |--------|------|--------|
@@ -485,7 +584,7 @@ query_metadata(form_id="BD_Customer")
 
 | 字段名 | 所在位置 | 含义 | 数据类型 |
 |--------|---------|------|---------|
-| `F_JR_JSFS` | 主表（自定义字段） | 本部署业务定义的结算周期方式，可在 query_bill_json 中直接使用 | 枚举：1=付发 / 2=发现 / 3=月结 / 4=期结 |
+| `F_JR_JSFS` | 主表（自定义字段） | 作者部署定义的结算周期方式；换部署需重验 | 枚举：1=付发 / 2=发现 / 3=月结 / 4=期结 |
 | `FSettleTypeId` | 商务信息子表（FBusinessInfo / t_BD_SupplierBusiness） | 系统标准结算方式，关联 BD_SETTLETYPE 基础资料 | 关联 ID，不可在主表 query_bill_json 中直接查询 |
 
 **实际使用建议**：

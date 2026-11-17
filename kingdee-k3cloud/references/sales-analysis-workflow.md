@@ -188,8 +188,15 @@ result = json.loads(query_bill_range(
 ))
 if "error" in result:
     raise RuntimeError(result["error"])
+
+# 用工具返回的 path，不要自己拼路径（它在服务端主机上）
 df = pd.read_json(result["path"], lines=True)
 ```
+
+> `output_path` 只填**纯文件名**（含 `/` 会被拒为 `导出参数非法`）；落点由服务端
+> `KD_EXPORT_DIR` 决定，未配置时写本实例的私有临时目录——**不会因此禁用导出**。
+> 文件在 **server 主机**上，远程部署时 Agent 读不到，需要用返回的 `path` 让运维取回。
+> 不覆盖已有文件，重名请换文件名。
 
 ### 兜底做法（mcp < 1.2.0）
 ```python

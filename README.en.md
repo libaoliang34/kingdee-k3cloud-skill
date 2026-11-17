@@ -6,7 +6,7 @@
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/adamzhang1987/kingdee-k3cloud-skill)](https://github.com/adamzhang1987/kingdee-k3cloud-skill/releases/latest)
 
-A Skill for Kingdee K3Cloud ERP, for any Skill-capable AI agent (Claude Code, Openclaw, etc.). Injects the "which form, which field, how to query efficiently" know-how directly into the agent, cutting down on field-guessing 500 errors and trial-and-error round trips.
+A Skill for Kingdee K3Cloud ERP, for any Skill-capable AI agent (**Hermes Agent** first, plus Claude Code, Openclaw, etc.). Injects the "which form, which field, how to query efficiently" know-how directly into the agent, cutting down on field-guessing 500 errors and trial-and-error round trips.
 
 **Core value:**
 - **Fewer failed calls**: ships with verified field names per module (`references/verified-fields.md`), avoiding K3Cloud 500 errors from guessed field names
@@ -30,7 +30,7 @@ Agent + MCP tools (query_bill_json, view_bill, etc.)
 Kingdee K3Cloud
 ```
 
-> The MCP Server is compatible with all MCP-enabled clients (Claude Desktop, Cursor, Cline, Openclaw, etc.). This Skill is for any Skill-capable AI agent (Claude Code, openclaw, hermes, etc.) and provides extra domain knowledge injection.
+> The MCP Server is compatible with all MCP-enabled clients (Claude Desktop, Cursor, Cline, etc.). This Skill is for any Skill-capable AI agent (**Hermes Agent** is the primary adaptation target) and provides extra domain knowledge injection.
 
 - **Skill (this project)** = Knowledge base + workflow decision trees — the agent automatically uses the correct API patterns, avoiding field name errors
 - **MCP Server** = Execution engine with 15 real API tools, compatible with all MCP clients
@@ -39,26 +39,47 @@ Both can be used independently, but work best together in a Skill-capable agent.
 
 ## Installation
 
-### Option 1: Manual Installation (Recommended)
+### Option 1: Hermes Agent (Recommended)
+
+Keep the clone **outside** the Hermes source tree and load it with
+`skills.external_dirs` — upstream `git pull` then takes effect automatically, and your
+private deployment notes never leak into this public repo.
+
+Edit `~/.hermes/config.yaml`:
+
+```yaml
+skills:
+  external_dirs:
+    - /path/to/kingdee-k3cloud-skill
+```
+
+After restarting Hermes the skill shows up in the skill index, `skills_list`,
+`skill_view`, and as the `/kingdee-k3cloud` slash command.
+
+> Precedence: `project > local (~/.hermes/skills) > skills.create_dir > external_dirs`.
+> A same-named skill under `~/.hermes/skills/` **shadows** this one — remove the local
+> copy first.
+
+Deployment-specific facts (company name, customers, export directory) belong in
+`references/this-deployment.md`; start from `references/this-deployment.example.md`.
+That file is gitignored and never committed.
+
+### Option 2: Manual install into the profile skills directory
 
 1. Go to the [Releases page](https://github.com/adamzhang1987/kingdee-k3cloud-skill/releases/latest) and download `kingdee-k3cloud.skill`
-2. Place the file in your agent's skills directory (e.g. Claude Code uses `~/.claude/skills/`)
+2. Unpack it into your agent's skills directory (Hermes uses `~/.hermes/skills/`)
 3. Restart the agent to activate the skill
-
-### 🚧 Option 2: Install from Skill Hub (Coming Soon)
-
-Will be enabled once Anthropic Skill Hub launches officially. You'll be able to search for `kingdee` in supported clients and install with one click.
 
 ### Option 3: Build from Source
 
 ```bash
 git clone https://github.com/adamzhang1987/kingdee-k3cloud-skill.git
 cd kingdee-k3cloud-skill
-# Build (requires make, or use zip directly)
-make build
-# Copy to skills directory
-cp kingdee-k3cloud.skill ~/.claude/skills/
+make build     # produces kingdee-k3cloud.skill
 ```
+
+Then install the artifact into your agent's skills directory, or point Hermes'
+`skills.external_dirs` at the cloned directory.
 
 ## Quick Start
 
