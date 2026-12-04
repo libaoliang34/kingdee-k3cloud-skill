@@ -9,39 +9,41 @@
 ### Step 1 — 销售订单（含金额和客户名）
 
 ```
-query_bill_json(
+query_bill_all(
   form_id="SAL_SaleOrder",
   field_keys="FBillNo,FDate,FDocumentStatus,FAllAmount,FCustId.FName",
   filter_string="FDate >= 'TODAY' AND FDate < 'TOMORROW'",
-  top_count=100
+  max_rows=2000
 )
 ```
 
-> 将 `TODAY` / `TOMORROW` 替换为实际日期，如 `'2026-03-02'` / `'2026-03-03'`
+> 将 `TODAY` / `TOMORROW` 替换为实际日期，如 `'2026-03-02'` / `'2026-03-03'`。
+> **必须用 `query_bill_all`** 而非 `query_bill_json(top_count=...)` — 当日数据量大时展开行数膨胀会触发截断，`top_count=100` 需要多轮翻页且可能因 1MB 限制丢失数据。`query_bill_all` 自动翻页，`exhausted: true` 表示完整返回。
 
 **注意：** FAllAmount 是行级字段，同一 FBillNo 多行会重复。统计订单总额时需按 FBillNo 分组去重后求和。
 
 ### Step 2 — 销售出库单（含开单人和仓库）
 
 ```
-query_bill_json(
+query_bill_all(
   form_id="SAL_OUTSTOCK",
   field_keys="FBillNo,FCreateDate,FDocumentStatus,FCreatorId.FName,FStockId.FName",
   filter_string="FCreateDate >= 'TODAY' AND FCreateDate < 'TOMORROW'",
-  top_count=200
+  max_rows=2000
 )
 ```
 
 > 出库单推荐用 `FCreateDate` 过滤，比 `FDate` 更准确反映今日实际开单情况。
+> 同样使用 `query_bill_all`，不要手动翻页。
 
 ### Step 3 — 采购入库单
 
 ```
-query_bill_json(
+query_bill_all(
   form_id="STK_InStock",
   field_keys="FBillNo,FDate,FDocumentStatus",
   filter_string="FDate >= 'TODAY' AND FDate < 'TOMORROW'",
-  top_count=200
+  max_rows=2000
 )
 ```
 
@@ -56,18 +58,27 @@ query_bill_json(
 )
 ```
 
+> 此步查询全部积压（不限日期），数据量通常不大，可用 `query_bill_json`。
+> 若返回 50 行且 `truncated: true`，追加 `start_row=50` 翻页。
+
 ### Step 5 — 库存预警（零库存或低库存）
 
 ```
-query_bill_json(
+query_bill_all(
   form_id="STK_Inventory",
   field_keys="FMaterialId.FNumber,FMaterialId.FName,FBaseQty,FStockId.FName",
-  filter_string="FBaseQty < 50",
-  top_count=100
+  filter_string="FBaseQty > 0 AND FBaseQty < 50",
+  max_rows=2000
 )
 ```
 
-> 阈值 `50` 根据实际业务调整。查零库存改为 `FBaseQty = 0`。
+> 阈值 `50` 根据实际业务调整。查零库存用 `FBaseQty = 0`。
+> **低库存必须带 `FBaseQty > 0`** —— 不加这个下界会把负库存（盘盈盘亏未处理的行）
+> 一起算成「低库存」，给出的预警数字会变多且不可解释。负库存应单独查
+> `FBaseQty < 0` 并作为异常项汇报。
+> **数量口径**：`FBaseQty` 是基本单位数量，与界面「库存量（基本单位）」一致；
+> 若用户口径是「库存量（主单位）」，应改用 `FQty`（详见 `verified-fields.md` §六）。
+> **低库存数据量可能极大（数万件）** — `query_bill_all` 超过 1MB 时会写 spillover 文件，见 Pitfalls 中「spillover 大文件解析」。不要期望一行 `json.loads` 能读完。
 
 ---
 
@@ -89,13 +100,16 @@ query_bill_json(
 ### 按开单人统计出库量
 
 ```
-query_bill_json(
+query_bill_all(
   form_id="SAL_OUTSTOCK",
   field_keys="FBillNo,FCreateDate,FCreatorId.FName",
   filter_string="FCreateDate >= 'TODAY' AND FCreateDate < 'TOMORROW'",
-  top_count=200
+  max_rows=2000
 )
 ```
+
+> 与 Step 2 同理用 `query_bill_all`：按开单人分组要做的是**聚合**，行数不够就直接
+> 得到错误的排名。`top_count=200` 在出库单多的日子会截断，且截断点与开单人分布无关。
 
 ---
 

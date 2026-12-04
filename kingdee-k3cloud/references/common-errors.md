@@ -26,7 +26,7 @@
 | `FNumber`（库存表中） | `FMaterialId.FNumber` | STK_Inventory |
 | `FStockQty` | `FBaseQty` | STK_Inventory |
 | `FMinStockQty` / `FLowStockQty` | 不存在，需手动设阈值 | STK_Inventory |
-| `FCustId.FName`（出库单中） | 不存在，从关联订单获取 | SAL_OUTSTOCK |
+| `FCustId.FName`（出库单中） | 本部署用 `FCustomerID.FName`；换部署先 `query_metadata` | SAL_OUTSTOCK |
 | `FAllQty`（出库单中） | 不存在 | SAL_OUTSTOCK |
 | `FContact` / `FPhone` | 不存在，联系人/电话在自定义字段中（用 query_metadata 确认） | BD_Customer |
 | `FIsArchive` / `FSaleOrgId` / `FID` | 不存在 | BD_Customer |
@@ -47,7 +47,8 @@
 | 业务场景 | 错误ID | 正确ID |
 |---------|--------|--------|
 | 销售出库单 | `STK_OutStock` | `SAL_OUTSTOCK` |
-| 采购入库 | `PUR_ReceiveBill`（返回空） | `STK_InStock` |
+| 采购入库 | `PUR_ReceiveBill`（不是有效业务对象/返回空） | `STK_InStock` |
+| 其他入库 / 其他出库 | 任何猜测的相邻 ID | 无已验证 ID，先 `query_metadata` 或问用户 |
 
 ---
 
@@ -206,15 +207,61 @@ MCP Server 不实现数据权限，所有查询都以 `.env` 中配置的集成�
 
 ---
 
+## 错误8: kd_username_missing（Keycloak 令牌缺少用户属性）
+
+**错误信息：**
+```json
+{"error": "kd_username_missing", "hint": "token 里没有可用的 kd_username claim（1-64 字符，不含空白/控制字符，且不含 , ; | 之一）。请在 Keycloak 为该账号配置用户属性 kd_username（并由 User Attribute mapper 写入 access token），然后重新登录。"}
+```
+
+**原因：** MCP 服务器的 `service_credentials` 中配置了 Keycloak OAuth 认证，但用户令牌中缺少 `kd_username` claim。这**不是凭据错误**（错误3），而是 Keycloak 的 User Attribute Mapper 未将 `kd_username` 属性写入 access token。
+
+**与错误3的区别：** 错误3（`authentication_failed`）是凭据/授权配置错；错误8是令牌已签发但 claim 不完整。两者修复路径不同。
+
+**解决方案：**
+1. ✅ 联系 Keycloak 管理员，在对应 Realm 的 Client Scopes → User Attributes 中确认存在 `kd_username` 属性映射
+2. ✅ 检查 Mapper 的 Token Claim Name 是否为 `kd_username`，Claim 值是否为 `kd_username`
+3. ✅ 管理员保存后，MCP Server 需要**重新获取令牌**：重启 Server 或让当前用户在浏览器重新登录
+4. ❌ **不要**在 `.env` 或 config.yaml 中尝试修复 — 这是 Keycloak 端配置，不是 MCP 端
+
+**给用户的话术：** Keycloak 用户令牌缺少 `kd_username` 属性，需要管理员在 Keycloak 的 Client Scope 中添加对应的 User Attribute Mapper 并重新登录获取新令牌。
+
+---
+
+## 错误9: 客户端 / 连接层故障（工具根本没到金蝶）
+
+这一节全部是**调用链外层**的问题：MCP 进程、传输层、客户端连接状态。它们的共同特征是
+错误信息里没有金蝶的业务码（没有 `MsgCode`、没有「元数据中标识为…」），所以**不要**去改
+字段名或表单 ID——改了也不会好。
+
+按顺序排除：
+
+| 现象 | 判定 | 处理 |
+|---|---|---|
+| 所有工具返回 `'mcp__kingdee__xxx' is not a known tool name` | MCP 服务器在两次调用之间断连（连接被回收 / 进程崩溃 / 重启） | 用运行时的连接管理手段重新启用该 MCP 服务器（Hermes 下是 `manage_connections(action='enable', ...)`），然后重试一次。**不要**反复重试或在工具名上做文章。 |
+| 连接管理器显示 connected，但工具调用报 “Server returned an error response” | 进程可能已崩溃，或 token 失效 | 先确认进程存活（`ps aux \| grep kingdee_k3cloud_mcp`），再确认端口有监听；都不行才怀疑 token。 |
+| HTTP 传输下所有调用 401，`curl <base_url>/mcp` 返回 `{"error":"invalid_token"}` | OAuth2 / Keycloak 令牌过期，或 client_secret、SSO 客户端配置变更 | 由管理员更新 `.env` 或客户端凭据后重启服务端。**不是**查询参数问题。 |
+| 服务器启动即报 `RuntimeError: Missing required env vars: ...` | 服务端连接 ERP 的凭据缺失（`KD_SERVER_URL` / `KD_ACCT_ID` / `KD_APP_ID` / `KD_APP_SEC`，stdio 或非 keycloak 部署还要 `KD_USERNAME`） | 服务端配置问题，联系管理员补全。Agent 侧无法修复。 |
+| 单次调用返回大量行时连接被掐断（无 `truncated` 标记） | 内联结果过大，传输层直接断流 | 降低单次行数（`top_count` 降到 2000 以下）分页，或改用 `query_bill_to_file` / `query_bill_range` 落盘。 |
+
+> **一条通用原则**：报错里出现金蝶业务码 → 去看错误1~6；出现 `insufficient_role` /
+> `kd_username_missing` / `authentication_failed` → 错误3、错误8；出现工具名不存在、
+> 连接失败、进程退出 → 本节。三类问题的修复动作完全不同，先分类再动手。
+
+---
+
 ## 故障排查清单
 
 遇到问题时按以下顺序检查：
 
+0. ✅ **工具调用到底通不通？** → 报工具名不存在 / 连接失败 / 进程退出，属客户端或传输层问题，见错误9；不要从这里开始改字段名
 1. ✅ **表单ID 是否正确？** → 查 SKILL.md 表单速查表
 2. ✅ **字段名是否正确？** → 查 verified-fields.md，注意大小写和 `.FName` 后缀
 3. ✅ **数据量是否过大？** → 减少字段 / 分页 / 分步查询
 4. ✅ **报「会话信息已丢失」？** → 这是**认证失败**不是会话过期，见错误3；
    不要重试、不要建议重启，直接让管理员核对凭据与第三方登录授权配置
-5. ✅ **单据状态是否正确？** → 检查 FDocumentStatus，按流程操作
-6. ✅ **必填字段是否完整？** → 参考已有单据的数据结构
-7. ✅ **结果为空是否因数据权限？** → 用同一集成用户账号登录金蝶云星空 Web 端比对行数，不要直接断言无数据
+5. ✅ **报 `kd_username_missing`？** → Keycloak 令牌缺少 `kd_username` claim，
+   不是凭据错误，需要管理员在 Keycloak 的 Client Scope 中添加 User Attribute Mapper（错误8）
+6. ✅ **单据状态是否正确？** → 检查 FDocumentStatus，按流程操作
+7. ✅ **必填字段是否完整？** → 参考已有单据的数据结构
+8. ✅ **结果为空是否因数据权限？** → 用同一集成用户账号登录金蝶云星空 Web 端比对行数，不要直接断言无数据

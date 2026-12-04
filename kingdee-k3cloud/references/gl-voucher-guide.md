@@ -8,12 +8,23 @@
 
 ## 常用字段
 
+> ⚠️ **凭证编号字段名有两种，必须先验再写。** 实测中存在两种部署：
+>
+> | 部署 | 凭证编号字段 | 验证方式 |
+> |---|---|---|
+> | A 类 | `FNumber` | `query_metadata("GL_VOUCHER")` 后 `Key` 含 `FNumber` |
+> | B 类 | `FBillNo` | `Key` 含 `FBillNo` |
+>
+> 两者**不会同时存在**。下面示例统一用 `<凭证编号字段>` 占位，第一次查询前用
+> `query_metadata("GL_VOUCHER")` 确定到底是哪一个，再替换。写错的那个会报
+> `元数据中标识为X的字段不存在`。
+
 ### 表头字段
 
 | 字段名 | 含义 | 备注 |
 |--------|------|------|
-| `FVoucherID` | 凭证内码 | 唯一标识 |
-| `FNumber` | 凭证编号 | 如 `记-0001` |
+| `FID` | 凭证内码 | 多数表单的主键；如无则用 `query_metadata` 找实际主键 |
+| `<凭证编号字段>` | 凭证编号 | `FNumber` 或 `FBillNo`，见上方说明 |
 | `FDate` | 凭证日期 | 会计期间内的业务日期 |
 | `FPeriod` | 会计期间 | 格式 `YYYYMM`，如 `202601` |
 | `FYear` | 会计年度 | 如 `2026` |
@@ -39,8 +50,6 @@
 | `FCredit` | 贷方金额 | 为 0 时表示借方分录 |
 | `FCurrencyID.FName` | 币别 | |
 | `FExchangeRate` | 汇率 | 本位币时为 1 |
-| `FLocalDebit` | 本位币借方 | |
-| `FLocalCredit` | 本位币贷方 | |
 
 ---
 
@@ -51,9 +60,9 @@
 ```
 query_bill_json(
     form_id="GL_VOUCHER",
-    field_keys="FNumber,FDate,FPeriod,FDocumentStatus,FCreatorId.FName,FApproverId.FName",
+    field_keys="<凭证编号字段>,FDate,FPeriod,FDocumentStatus,FCreatorId.FName,FApproverId.FName",
     filter_string="FPeriod='202601'",
-    order_string="FNumber ASC",
+    order_string="<凭证编号字段> ASC",
     top_count=200
 )
 ```
@@ -63,9 +72,9 @@ query_bill_json(
 ```
 query_bill_json(
     form_id="GL_VOUCHER",
-    field_keys="FNumber,FDate,FSeq,FAccountID.FNumber,FAccountID.FName,FExplanation,FDebit,FCredit",
-    filter_string="FPeriod='202601' and FDocumentStatus='C'",
-    order_string="FNumber ASC, FSeq ASC",
+    field_keys="<凭证编号字段>,FDate,FSeq,FAccountID.FNumber,FAccountID.FName,FExplanation,FDebit,FCredit",
+    filter_string="FPeriod='202601' AND FDocumentStatus='C'",
+    order_string="<凭证编号字段> ASC, FSeq ASC",
     top_count=500
 )
 ```
@@ -75,8 +84,8 @@ query_bill_json(
 ```
 query_bill_json(
     form_id="GL_VOUCHER",
-    field_keys="FNumber,FDate,FAccountID.FNumber,FAccountID.FName,FExplanation,FDebit,FCredit",
-    filter_string="FPeriod='202601' and FAccountID.FNumber like '1002%'",
+    field_keys="<凭证编号字段>,FDate,FAccountID.FNumber,FAccountID.FName,FExplanation,FDebit,FCredit",
+    filter_string="FPeriod='202601' AND FAccountID.FNumber like '1002%'",
     order_string="FDate ASC"
 )
 ```
@@ -86,7 +95,7 @@ query_bill_json(
 ## 注意事项
 
 - **借贷平衡**：每张凭证的借方合计应等于贷方合计，若查询结果不平衡，说明过滤条件截断了部分分录行
-- **按凭证汇总**：分录是行级字段，需按 `FNumber` 分组后才能得到凭证级别的金额合计
+- **按凭证汇总**：分录是行级字段，需按凭证编号字段（`FNumber` 或 `FBillNo`，见开头）分组后才能得到凭证级别的金额合计
 - **FPeriod 格式**：过滤会计期间时使用 `'YYYYMM'` 字符串格式，如 `FPeriod='202601'`
 - **未审核凭证**：`FDocumentStatus='A'` 表示草稿，`'C'` 表示已审核，财务报表统计通常只计 `'C'`
 
@@ -96,7 +105,9 @@ query_bill_json(
 
 | 错误字段名 | 说明 |
 |-----------|------|
-| `FBillNo` | 不存在，凭证编号用 `FNumber` |
+| `FVoucherID` | 不一定存在；内码通常是 `FID`，先 `query_metadata` 确认 |
 | `FAmount` | 不存在，金额用 `FDebit` / `FCredit` |
-| `FTotalDebit` | 不存在，借方合计需按 FNumber 分组求和 |
+| `FTotalDebit` | 不存在，借方合计需按凭证编号字段分组求和 |
 | `FSubsidiaryID` | 不存在，辅助核算信息在分录扩展字段中 |
+
+> `FNumber` / `FBillNo` **不在本表**：两者是否可用取决于部署，见文件开头的验证说明。

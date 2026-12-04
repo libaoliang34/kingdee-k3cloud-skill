@@ -106,7 +106,14 @@ kingdee-k3cloud/
     ├── inventory-analysis-workflow.md        # Inventory analysis workflow
     ├── order-tracking-workflow.md            # Order tracking workflow
     ├── periodic-report-workflow.md           # Periodic report workflow
-    └── customization-guide.md               # Customization and extension guide
+    ├── export-and-pivot-workflow.md          # CSV/Excel export + pivot analysis
+    ├── write-operations.md                   # Write operations (save/submit/audit/unaudit/delete/push)
+    ├── gl-voucher-guide.md                   # GL_VOUCHER fields and entry queries
+    ├── cross-form-material-lookup.md         # Cross-form material attribute lookup
+    ├── fnum-segment-mapping.md               # Material-code prefix → business line (one deployment)
+    ├── org-structure.md                      # Company short name → K3Cloud org full name
+    ├── customization-guide.md               # Customization and extension guide
+    └── this-deployment.example.md           # Private deployment notes template (never commit the real one)
 ```
 
 ## Covered Scenarios

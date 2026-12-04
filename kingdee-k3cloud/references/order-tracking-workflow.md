@@ -48,7 +48,8 @@ query_bill_json(
 )
 ```
 
-> 出库单推荐用 `FCreateDate` 过滤。注意：SAL_OUTSTOCK 中**无** `FCustId.FName` 字段。
+> 出库单推荐用 `FCreateDate` 过滤。注意：SAL_OUTSTOCK 中**无** `FCustId.FName` 字段；
+> 客户字段在本部署是 `FCustomerID.FName`（换部署先用 `query_metadata` 确认）。
 
 ### Step 4 — 查收款单
 ```
@@ -182,13 +183,13 @@ filter_string="FDocumentStatus = 'B'"
 |------|----------------|----------|
 | SAL_SaleOrder | `FCustId.FName` | `FAllAmount`（行级） |
 | SAL_DELIVERYNOTICE | `FCustomerID.FName` | — |
-| SAL_OUTSTOCK | ❌ 无客户字段 | — |
+| SAL_OUTSTOCK | `FCustomerID.FName`（本部署实测；换部署须验证） | — |
 | AR_receiveBill | `FContactUnit.FName` | `FRECTOTALAMOUNTFOR` |
 | PUR_PurchaseOrder | `FSupplierId.FName` | `FAllAmount`（行级） |
 | STK_InStock | — | — |
 | AP_PAYBILL | `FCONTACTUNIT.FName` | `FPAYTOTALAMOUNTFOR` |
 
 ### ⚠️ 高频易错点
-1. **发货通知**用 `FCustomerID.FName`，**不是** `FCustId.FName`
-2. **销售出库**中**没有**客户字段，客户信息需从关联销售订单获取
+1. **发货通知 / 销售出库**用 `FCustomerID.FName`，**不是** `FCustId.FName`
+2. **销售订单**用 `FCustId.FName`——跨表单时字段名会变，换表必先 `query_metadata`
 3. **收款/付款**的金额字段是 `FRECTOTALAMOUNTFOR` / `FPAYTOTALAMOUNTFOR`，不是 `FAmount` 或 `FAllAmount`

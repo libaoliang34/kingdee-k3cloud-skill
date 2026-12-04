@@ -40,3 +40,10 @@ credentials/
 # 该文件对 Agent 可见但不会进入版本库。模板见 this-deployment.example.md
 # ============================================================
 kingdee-k3cloud/references/this-deployment.md
+
+# ============================================================
+# 本部署私有数据（真实单据内码 / 部门与费用项目映射），绝不提交
+# 同样必须留在 scripts/package_skill.sh 的排除清单里，否则会被打进 .skill
+# ============================================================
+kingdee-k3cloud/bill_numbers.json
+kingdee-k3cloud/gl6602_mappings.json

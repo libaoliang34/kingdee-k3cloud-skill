@@ -104,9 +104,14 @@ kingdee-k3cloud/
     ├── common-errors.md                      # 常见错误及解决方案
     ├── sales-analysis-workflow.md            # 销售分析工作流
     ├── export-and-pivot-workflow.md          # 导出 CSV/Excel + 透视图分析工作流
+    ├── write-operations.md                   # 写操作指南（保存/提交/审核/反审核/删除/下推）
     ├── inventory-analysis-workflow.md        # 库存分析工作流
     ├── order-tracking-workflow.md            # 订单追踪工作流
     ├── periodic-report-workflow.md           # 周期性报表工作流
+    ├── org-structure.md                      # 公司简称 → 组织全称对照表
+    ├── gl-voucher-guide.md                   # 凭证 GL_VOUCHER 字段与分录查询
+    ├── cross-form-material-lookup.md         # 跨表单取物料属性（单据→物料档案）
+    ├── fnum-segment-mapping.md               # 物料编码前缀 → 业务板块（单部署示例）
     ├── customization-guide.md               # 自定义与扩展指南
     └── this-deployment.example.md           # 部署私有笔记模板（复制为 this-deployment.md，不提交）
 ```
@@ -126,7 +131,7 @@ kingdee-k3cloud/
 | 层级 | 内容 | 加载时机 |
 |------|------|---------|
 | Level 1 | Skill name + description | 始终在上下文中 |
-| Level 2 | SKILL.md（140 行） | Skill 触发时加载 |
+| Level 2 | SKILL.md（约 450 行） | Skill 触发时加载 |
 | Level 3 | references/ 详细文档 | 按需加载 |
 
 主文件保持精简（<300 行），详细的字段验证表、查询模板、错误处理等放在 `references/` 中按需引用。

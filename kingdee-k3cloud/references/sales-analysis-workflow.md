@@ -28,12 +28,26 @@ query_bill_json(
 ### 目标
 Top N 客户排名、客户销售额分布
 
-### 查询
+### 步骤一：获取客户编号
+如果用户给出的是客户名称（如"XX公司"），先用 `BD_Customer` 查 FNumber：
+```
+query_bill_json(
+  form_id="BD_Customer",
+  field_keys="FName,FNumber",
+  filter_string="FName like '%XX公司%'",
+  top_count=10
+)
+```
+得到编号如 `EB.CUST04.01.0000001`。
+
+> ⚠️ **不要用 `FCustId.FName like '%…%'` 直接过滤销售订单** — 嵌套引用的 `like` 可能因 scope 返回 0 行且不报错。先用客户表拿到 FNumber，用等号过滤，可靠。
+
+### 步骤二：按客户查询订单
 ```
 query_bill_json(
   form_id="SAL_SaleOrder",
   field_keys="FBillNo,FDate,FCustId.FName,FAllAmount",
-  filter_string="FDate >= '2026-02-01' AND FDate < '2026-03-01' AND FDocumentStatus = 'C'",
+  filter_string="FDate >= '2026-02-01' AND FDate < '2026-03-01' AND FCustId.FNumber = 'EB.CUST04.01.0000001' AND FDocumentStatus = 'C'",
   top_count=2000
 )
 ```
@@ -161,48 +175,96 @@ filter_string="FDate >= '2025-02-01' AND FDate < '2025-03-01' AND FDocumentStatu
 
 | 时间跨度 | 建议做法 | 备注 |
 |----------|---------|------|
-| 单日 | `query_bill_json`, top_count=200 | 通常够用 |
-| 单周 | `query_bill_json`, top_count=500 | |
-| 单月 | `query_bill_json`, top_count=2000 | 接近上限时翻页 |
-| 跨月/跨季度/跨年 | `query_bill_range`（mcp ≥ 1.2.0） | 自动分片 + 落盘，不受 1MB 限制 |
+| 单日 | `query_bill_all(max_rows=2000)` | 不用 `top_count=200` 手动翻页：展开行膨胀会触发截断 |
+| 单周 | `count_bill` → `is_exact: true` 用 `query_bill_all(max_rows=5000)` | |
+| 单周 | `count_bill` → `is_exact: false` 用 `query_bill_range(chunk="day", output_path=...)` | |
+| 单月 | `count_bill` → `is_exact: true` 用 `query_bill_all(max_rows=5000)`；否则 `query_bill_range(chunk="week", output_path=...)` | 跨月不落盘极易撞 50K 内联配额 |
+| 跨季 | `query_bill_range(chunk="month", output_path=...)` | 自动分片 + 落盘；详见 SKILL.md 的跨度表 |
+| 跨年 | 按月分批 + 合并去重 | ⚠️ 见下方超时警告 |
 
-### 推荐做法（mcp ≥ 1.4.2）
+### ⚠️ 跨年数据：单次调用会超时
 
-`output_path` 只填文件名，保存到 `KD_EXPORT_DIR` 或服务实例的独立系统临时目录，不覆盖已有文件。
-从 MCP 1.4.1 及更早版本升级时将旧路径的目录配置为 `KD_EXPORT_DIR`；读取结果使用返回的绝对 `path`。
+**边界很明确**：`query_bill_range(chunk="month")` 单次覆盖 **≤ 9 个月** 可以正常完成；
+一旦落到**跨年/全年**（11-12 个月）就可能触发 **300 秒超时**（MCP call timed out），
+`query_bill_to_file` 单次跨年同样会超时。**不是配置问题，是工具本身的执行限制。**
+
+**正确做法：按月分片，优先落盘**
+
+```
+1. 先用 count_bill 确认总量
+2. 每个月一次 query_bill_range(chunk="month", date_from=<月首>, date_to=<次月首>,
+   output_path="sales_2025_m03.ndjson")，每批 3-4 个并行
+3. 全部文件取回本地后合并：按 FBillNo 去重 → 客户维度聚合
+```
+
+> 每月通常 2-3 页即可拉完（展开行膨胀后 4000-6000+ 行）。11 个月 ≈ 22-33 页，需
+> 串行或子代理并行。
+> 合并时必须**先按 FBillNo 去重再按客户汇总**，不能对单个文件单独排名后取 Top 10
+> 合并 —— Top 10 可能分散在不同文件/页面中。
+> 只有在无法落盘时（如对 `output_path` 不可用的部署）才退回 `query_bill_json`
+> 逐页 + spillover 解包，见下。
+
+### 推荐做法（服务端 ≥ 1.4.2）— 仅限跨季度（≤ 9 个月）
+
+`output_path` 只填文件名，保存到 `KD_EXPORT_DIR` 或服务实例的独立系统临时目录，
+不覆盖已有文件。从 MCP 1.4.1 及更早版本升级时，把旧路径的目录配置为
+`KD_EXPORT_DIR`；读取结果使用返回的绝对 `path`，不要自行拼接。
 
 ```python
 import json
 import pandas as pd
 
-# 全年销售数据，按月自动分片写入文件
+# 跨季度查询（≤ 9 个月可以一次完成；跨年必须按月分批）
 result = json.loads(query_bill_range(
     form_id="SAL_SaleOrder",
     field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FAllAmount,FDocumentStatus",
     date_field="FDate",
     date_from="2025-01-01",
-    date_to="2026-01-01",
+    date_to="2025-07-01",
     extra_filter="FDocumentStatus = 'C'",
     chunk="month",
-    output_path="sales_2025.ndjson"
+    output_path="sales_h1_2025.ndjson"
 ))
 if "error" in result:
     raise RuntimeError(result["error"])
 
-# 用工具返回的 path，不要自己拼路径（它在服务端主机上）
+# 用工具返回的 path（文件在服务端主机上，路径不可自行拼）
 df = pd.read_json(result["path"], lines=True)
 ```
 
-> `output_path` 只填**纯文件名**（含 `/` 会被拒为 `导出参数非法`）；落点由服务端
-> `KD_EXPORT_DIR` 决定，未配置时写本实例的私有临时目录——**不会因此禁用导出**。
-> 文件在 **server 主机**上，远程部署时 Agent 读不到，需要用返回的 `path` 让运维取回。
-> 不覆盖已有文件，重名请换文件名。
+> `output_path` 只能是**纯文件名**（含 `/` 会被拒为 `导出参数非法`）；落点由服务端
+> `KD_EXPORT_DIR` 决定，未配置时写本实例私有临时目录——不会禁用导出。文件在 **server
+> 主机**上，Agent 在别处时需让运维取回。
 
-### 兜底做法（mcp < 1.2.0）
+### 跨年兜底做法 — 逐月分页
+
 ```python
-for month in 月份范围:
-    query_bill_json(filter="FDate >= 'M-01' AND FDate < 'M+1-01' AND FDocumentStatus = 'C'", top_count=2000)
-    若 truncated=true → 继续 start_row=next_start_row
+# 伪代码：逐月分页 + 合并去重
+all_bill_to_cust = {}    # bill_no → cust_name
+all_bill_amounts = {}    # bill_no → total_amount
+
+for month in 月份列表:
+    page = 0
+    while True:
+        start_row = page * 2000
+        result = query_bill_json(
+            form_id="SAL_SaleOrder",
+            field_keys="FBillNo,FDate,FCustId.FName,FAllAmount",
+            filter_string=f"FDate >= '{month}-01' AND FDate < '{month+1}-01' AND FDocumentStatus = 'C'",
+            top_count=2000,
+            start_row=start_row
+        )
+        if not result["truncated"]:
+            break  # 最后一页，完整
+        page += 1
+
+# 合并所有页后：
+# 1. 按 bill_no 聚合金额
+# 2. 按 cust_name 分组统计
+# 3. 输出 Top N 排名
 ```
 
-> 超过 10 行结果建议创建 Excel 文件输出；大批量数据直接用 `query_bill_range(output_path=...)` 落盘为 ndjson，再用 pandas 处理。
+> **合并去重是必须的**：同一 FBillNo 可能出现在不同页面的不同行（分页切割），
+> 直接对每页独立排名再合并会漏掉跨页大单。先合并所有页面的 bill_to_cust 和 bill_amounts，再全局排序。
+>
+> 超过 10 行结果建议输出到文件；大批量数据先在本地批量解析后汇总，不要逐页人工拼装。

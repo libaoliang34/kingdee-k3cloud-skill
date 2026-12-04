@@ -16,7 +16,7 @@
 | ERP 地址 | `https://<你的域名>/k3cloud/` |
 | 账套 ID | `<AcctID>` |
 | 销售组织全称 | `<公司全称>` |
-| 导出目录 `KD_EXPORT_DIR` | `<绝对路径>`（`query_bill_to_file` / `query_bill_range` 的 `output_path` 必须在此目录内） |
+| 导出目录 `KD_EXPORT_DIR` | `<绝对路径>`（可选项：只决定落盘位置；`output_path` 仍只能传纯文件名） |
 
 ## 表单 ID 核对结果
 

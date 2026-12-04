@@ -1,7 +1,7 @@
 .PHONY: build lint check
 
 build:
-	cd kingdee-k3cloud && zip -r ../kingdee-k3cloud.skill .
+	./scripts/package_skill.sh
 
 lint:
 	npx --yes markdownlint-cli2 '**/*.md'

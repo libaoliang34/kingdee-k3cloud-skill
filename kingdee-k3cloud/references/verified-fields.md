@@ -45,7 +45,7 @@
 | `FBillNo` | 单据编号 | 格式取决于部署配置，如 `XSDD2602000001` |
 | `FDate` | 单据日期 | 业务日期，手填 |
 | `FCreateDate` | 创建时间 | 系统自动，精确到毫秒 |
-| `FDocumentStatus` | 单据状态 | Z=暂存, A=创建, B=审核中, C=已审核, D=重新审核 |
+| `FDocumentStatus` | 单据状态 | Z=暂存, A=创建, B=审核中, C=已审核; **D 的语义因表单而异**：`SAL_SaleOrder` 为 `重新审核`，应收单为 `作废`。查询时以 `query_metadata` 返回的 `Extends` 为准。 |
 | `FAllAmount` | 含税合计 | ⚠️ **行级字段**，同一单号多行会重复 |
 | `FAmount` | 未税金额 | 表头级 |
 | `FTaxAmount` | 税额 | 表头级 |
@@ -200,13 +200,30 @@ ElementType 或 `LookUpObject` 指向的是基础资料还是辅助资料。
 | `FDocumentStatus` | 状态 | A/B/C |
 | `FCreatorId.FName` | 开单人姓名 | 关联字段 |
 | `FStockId.FName` | 仓库名称 | 关联字段 |
+| `FCustomerID.FName` | **客户名称** | **仅本部署的 `SAL_OUTSTOCK` 用此字段**（⚠️ 非 `FCustId.FName`，见下方对比） |
+| `FCustName` | 顾客名称 | 表头字段，部分单据可能为空 |
+| `FSaleOrgId.FName` | 销售组织 | 关联字段 |
+| `FAllAmount` | 含税合计 | 表头级（非行级） |
 
 ### ❌ 禁用字段
 
 | 错误字段名 | 说明 |
 |-----------|------|
 | `FAllQty` | 不存在，出库总数量不在表头层 |
-| `FCustId.FName` | 在 SAL_OUTSTOCK 中**不存在**，客户信息需从关联销售订单获取 |
+| `FCustId.FName` | 在 SAL_OUTSTOCK 中**不存在**（⚠️ 与销售订单不同，见下方） |
+| `FBaseQty` | 不存在；出库单无此字段 |
+
+### ⚠️ SAL_SaleOrder vs SAL_OUTSTOCK 客户字段差异
+
+**这是跨表单切换最常见的 500 错误来源**：
+
+| 表单 | 客户字段 | 说明 |
+|------|---------|------|
+| `SAL_SaleOrder` | `FCustId.FName` | 标准字段，关联客户基础资料 |
+| `SAL_OUTSTOCK` | `FCustomerID.FName` | **本部署用此字段**；`FCustId.FName` 在此表返回 500 |
+
+> **规则**：查销售订单用 `FCustId.FName`；查销售出库用 `FCustomerID.FName`。
+> 换部署时先用 `query_metadata("SAL_OUTSTOCK")` 验证客户字段名。
 
 ### ⚠️ FDate 与 FCreateDate 差异
 
@@ -251,6 +268,10 @@ ElementType 或 `LookUpObject` 指向的是基础资料还是辅助资料。
 > ⚠️ `STK_Inventory` 是**库存明细视图**，不是物料档案。字段与 `BD_MATERIAL` 完全不同。
 
 ### ✅ 已验证可用字段
+
+> ⚠️ **本节的 `F_JR_*` 行与 `FF100001/FF100002/FF100004` 弹性子字段来自作者早期
+> 纺织业客户部署，不是通用字段。** 其他部署请先 `query_metadata("STK_Inventory")`
+> 看实际 Key，再对照本节找同义字段（如「开单可用量」在你部署里可能是别的自定义键）。
 
 | 字段名 | 含义 | 备注 |
 |--------|------|------|
@@ -403,7 +424,7 @@ query_metadata(form_id="BD_Customer")
 | `FPhone` | 不存在，手机号在自定义字段中 |
 | `FIsArchive` | 不存在 |
 | `FSaleOrgId` | 不存在 |
-| `FID` | 不存在（内码用 `view_bill` 的 id 参数查） |
+| `FID` | 不存在（内码用 `view_bill` 的 `bill_id` 参数查） |
 | `F_JR_KHLB` | 已废弃，客户类别改用 `FKHLB` |
 | `F_JR_JKFS` | 已废弃，结款方式改用 `F_JKFSNEW` |
 | `F_JR_FWZY` | 已废弃，服务专员改用 `FFWZY` |
@@ -419,6 +440,78 @@ query_metadata(form_id="BD_Customer")
 4. 将映射关系记录下来，后续复用
 
 > 建立映射表后，将常用 ID 记录在此处供后续查询使用。
+
+---
+
+## 七、收款单 AR_receiveBill
+
+> ⚠️ 以下规则仅适用于 AR_receiveBill（收款单）
+
+### ✅ 已验证可用字段（表头）
+
+| 字段名 | 含义 | 备注 |
+|--------|------|------|
+| `FBillNo` | 单据编号 | 格式如 `SKD00153979` |
+| `FDate` | 业务日期 | 手填日期 |
+| `FDOCUMENTSTATUS` | 单据状态 | Z=暂存, A=创建, B=审核中, C=已审核, D=重新审核 |
+| `FCONTACTUNIT` | 往来单位 ID | 值为 BD_Customer 的 `Id`（整数），**不是名称** |
+| `FCONTACTUNITTYPE` | 往来单位类型 | `BD_Customer`（枚举值） |
+| `FREALRECAMOUNTFOR` | 实收金额（本位币） | 表头级实收，可用于汇总 |
+| `FREALRECAMOUNT` | 实收金额 | 非本位币版本 |
+| `FRECAMOUNTFOR` | 收款金额（本位币） | 表头级收款总额 |
+| `FRECAMOUNT` | 收款金额 | 非本位币版本 |
+| `FRECEIVEAMOUNTFOR` | 应收金额（本位币） | 表头级 |
+| `FSETTLEORGID.FName` | 结算组织 | 关联 `ORG_Organizations` |
+| `FSALEORGID.FName` | 销售组织 | 关联 `ORG_Organizations` |
+| `FDOCUMENTSTATUS` | 单据状态 | Z/A/B/C/D |
+
+### ✅ 已验证可用字段（表体明细 RECEIVEBILLENTRY）
+
+| 字段名 | 含义 | 备注 |
+|--------|------|------|
+| `FEntry.FREALRECAMOUNTFOR` | 表体实收金额（本位币） | 按明细行展开 |
+| `FEntry.SETTLERECAMOUNTFOR` | 结算金额 | 表体 |
+| `FEntry.RECTOTALAMOUNTFOR` | 表体应收金额 | 表体 |
+| `FEntry.WRITTENOFFAMOUNTFOR` | 已核销金额 | 表体 |
+| `FEntry.SETTLETYPEID.FName` | 结算方式 | 如"电汇" |
+| `FEntry.COMMENT` | 备注 | 如"2026.6月货款" |
+| `FEntry.OPPOSITEBANKNAME` | 对方开户行 | 客户账号对应的银行 |
+| `FEntry.OPPOSITECCOUNTNAME` | 对方户名 | 客户名称 |
+
+### ❌ 禁用字段（触发 500 或 SQL 错误）
+
+| 错误字段名 | 说明 |
+|-----------|------|
+| `CONTACTUNIT_Id` | **无效列名**，SQL 报"列名无效"，不可用于过滤 |
+| `FCONTACTUNIT.FName` | 往来单位是整数 ID，不是关联名称字段，不能拼 `.FName` |
+| `SETTLEORGID_Id` | 不存在，组织过滤用 `FSETTLEORGID.FName = '名称'` |
+| `FREALRECAMOUNTFOR_H` | 不存在，实收金额用 `FREALRECAMOUNTFOR` |
+| `DOCUMENTSTATUS` | 大写不存在，必须用 `FDOCUMENTSTATUS` |
+
+### ⚠️ FCONTACTUNIT 字段陷阱
+
+`FCONTACTUNIT` 在元数据中标记为 `FieldType=56`、`LookUpObjectFormId="BOS_ItemClass"`，但实际存储的是 **BD_Customer 的 `Id` 整数**。
+
+**正确用法：**
+```
+# 用客户 ID 过滤（ID 通过 view_bill 或 BD_Customer 查询获得）
+filter_string="FCONTACTUNIT = 276495"
+
+# 或用名称 + 组织过滤（先查数据，再在代码中匹配）
+filter_string="FSettleOrgId.FName = '爱博诺德（北京）医疗科技股份有限公司'"
+```
+
+**错误用法：**
+```
+# 以下都会失败：
+filter_string="FCONTACTUNIT = '北京爱博昌发医疗科技有限公司'"  # 字符串而非整数
+filter_string="CONTACTUNIT_Id = 276495"                          # 列名无效
+filter_string="FCONTACTUNIT.FName = '...'"                       # 不能拼 .FName
+```
+
+### ⚠️ 实收金额求和规则
+
+`FREALRECAMOUNTFOR` 在表头层面已经去重，**直接对 `FREALRECAMOUNTFOR` 求和即可**（不同于 `SAL_SaleOrder` 的 `FAllAmount` 是行级字段）。同一收款单即使有多个明细行，表头的 `FREALRECAMOUNTFOR` 只出现一次。
 
 ---
 

@@ -10,14 +10,15 @@
 `query_bill_to_file` / `query_bill_range` 传了 `output_path` 时，文件写在 **MCP server
 所在主机**上，且**只接受纯文件名**（`orders.ndjson`）。服务端不接受任何目录成分：
 
-- `/tmp/orders.ndjson`、`exports/orders.ndjson`、`C:\tmp\orders.ndjson` 一律返回
+- `/tmp/orders.ndjson`、`exports/orders.ndjson`、`C:\\tmp\\orders.ndjson` 一律返回
   `导出参数非法`；
 - 落点由服务端决定：配置了 `KD_EXPORT_DIR` 就写该目录，**未配置则写本实例私有临时
-  目录**。导出功能不会因 `KD_EXPORT_DIR` 缺失而关闭，只是位置变成不可预期的临时目录；
+  目录**（`kingdee-export-*`）。导出功能不会因 `KD_EXPORT_DIR` 缺失而关闭，只是位置
+  变成不可预期的临时目录；
 - 同名文件**不会被覆盖**，重名要换一个文件名。
 
-因为文件在 **server 主机**上，Agent 与服务端不在同一台机器时无法直接读取：要么用
-工具返回的 `path` 让运维取回（scp / 共享挂载），要么请运维告知 `KD_EXPORT_DIR` 的位置。
+因为文件在 **server 主机**上，Agent 与服务端不在同一台机器时无法直接读取：向运维
+要向 `KD_EXPORT_DIR` 的路径，或让他们把文件取回来。
 
 ## Step 1 — 导出 28 列网格
 
@@ -28,9 +29,11 @@
   - 一个月以内 → `query_bill_to_file`（自动翻页、流式落盘）
   - 跨月 / 跨季 → `query_bill_range(chunk="month", output_path=...)`
   - 单月但预估 ≥ 5000 行 → `query_bill_range(chunk="week", output_path=...)`
-- `format`：用 **`csv`**，不要用默认的 `ndjson`。CSV 表头就是 `field_keys` 的顺序，
-  可以直接进 Excel / pandas；ndjson 还要先 reshape。
-  注意 `query_bill_range` **没有 `format` 参数**，它永远写 ndjson，需要先在本地转 csv。
+- `format`：`query_bill_to_file` 用 **`csv`**，不要用默认的 `ndjson`——CSV 表头就是
+  `field_keys` 的顺序，可以直接进 Excel / pandas；ndjson 还要先 reshape。
+  `query_bill_range` **没有 `format` 参数**，永远写 ndjson：单月以内优先
+  `query_bill_to_file(format="csv")`，跨月不得不用 `query_bill_range` 时，把文件取回
+  本地再转 csv。
 - `filter_string`：半开区间 + 大写 `AND` —
   `FDate >= '2026-10-01' AND FDate < '2026-11-01'`。
   先跟用户确认口径（自然月 vs 最近 30 天）再定日期。

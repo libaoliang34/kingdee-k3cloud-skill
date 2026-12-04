@@ -206,5 +206,8 @@ query_bill_json(
 1. **FAllAmount 去重**：客户/业务员维度统计时，必须先按 FBillNo 去重，详见 sales-analysis-workflow.md
 2. **排除内部采购单**：追加 `AND FCustId.FName not like '%内部客户关键词%'`（替换为实际的内部客户名称特征）
 3. **只统计已审核**：始终加 `FDocumentStatus = 'C'`
-4. **数据量控制**：月度数据建议 `top_count=2000`，跨季度/跨年查询推荐 `query_bill_range(chunk="month", output_path=...)` 自动分片落盘（mcp ≥ 1.2.0），兜底：手动按月循环 `query_bill_json`
+4. **数据量控制**：单日/单周用 `query_bill_all`；单月先 `count_bill`，`is_exact: true`
+   时 `query_bill_all(max_rows=5000)`，否则 `query_bill_range(chunk="week", output_path=...)`；
+   跨季度可单次 `query_bill_range(chunk="month", output_path=...)`；**跨年必须按月分批**
+   （每次 3-4 个月并行），单次全年会 300s 超时。详见 `SKILL.md` §大数据量查询流程。
 5. **出库单日期**：SAL_OUTSTOCK 用 `FCreateDate` 而非 `FDate`
