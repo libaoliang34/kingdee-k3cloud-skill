@@ -61,7 +61,7 @@ After restarting Hermes the skill shows up in the skill index, `skills_list`,
 > copy first.
 
 Deployment-specific facts (company name, customers, export directory) belong in
-`references/this-deployment.md`; start from `references/this-deployment.example.md`.
+`references/deployment-notes.md`; start from `references/deployment-notes.example.md`.
 That file is gitignored and never committed.
 
 ### Option 2: Manual install into the profile skills directory
@@ -113,7 +113,7 @@ kingdee-k3cloud/
     ├── fnum-segment-mapping.md               # Material-code prefix → business line (one deployment)
     ├── org-structure.md                      # Company short name → K3Cloud org full name
     ├── customization-guide.md               # Customization and extension guide
-    └── this-deployment.example.md           # Private deployment notes template (never commit the real one)
+    └── deployment-notes.example.md           # Private deployment notes template (never commit the real one)
 ```
 
 ## Covered Scenarios

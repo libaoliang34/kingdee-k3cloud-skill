@@ -59,7 +59,7 @@ skills:
 > 如果 `~/.hermes/skills/` 下有同名 skill，它会**遮蔽**这里的版本——先删掉本地那份。
 
 部署私有笔记（公司名/客户名/导出目录等）写到
-`references/this-deployment.md`，模板见 `references/this-deployment.example.md`。
+`references/deployment-notes.md`，模板见 `references/deployment-notes.example.md`。
 该文件已在 `.gitignore` 中，不会被提交。
 
 ### 方式二：手动安装到 profile skills 目录
@@ -113,7 +113,7 @@ kingdee-k3cloud/
     ├── cross-form-material-lookup.md         # 跨表单取物料属性（单据→物料档案）
     ├── fnum-segment-mapping.md               # 物料编码前缀 → 业务板块（单部署示例）
     ├── customization-guide.md               # 自定义与扩展指南
-    └── this-deployment.example.md           # 部署私有笔记模板（复制为 this-deployment.md，不提交）
+    └── deployment-notes.example.md           # 部署私有笔记模板（复制为 deployment-notes.md，不提交）
 ```
 
 ## 覆盖场景

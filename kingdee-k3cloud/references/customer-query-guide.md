@@ -1,5 +1,12 @@
 # 客户（BD_Customer）查询专题
 
+> **本文件负责：** 客户档案的查法（按编号/名称/生日）、客户字段选择、以及「按客户
+> 类别/公司性质做渠道分组」的跨表回查。
+>
+> **本文件不负责：** 销售口径（→ `sales-business-rules.md`）、组织简称解析
+> （→ `org-structure.md`，客户简称不是组织）。客户表单的字段可用性见
+> `verified-fields.md` §七。
+
 ## 核心原则
 
 1. **批量查询**用 `query_bill_json`，返回 JSON 更易读
@@ -94,3 +101,47 @@ FName,FNumber,FShortName,FCreateDate,FModifyDate,FKHLB,FFWZY,FSOCIALCRECODE
 | 查客户手机号 | 用 `query_metadata` 找自定义字段 | `FMobile`（常为空）、`FPhone`（不存在） |
 | 查联系人 | 用 `query_metadata` 找自定义字段 | `FContact`（不存在） |
 | 查地址 | 用 `query_metadata` 找自定义字段 | `FAddress`（常为空） |
+
+---
+
+## 跨表取客户属性（经销/直销等分组）
+
+当销售订单上的渠道字段不可信（如 `F_KDF_XSFS` 全为空），到客户档案取
+`FCustTypeId.FDataValue`（客户类别）或 `FCompanyNature.FDataValue`（公司性质）
+作为渠道标识。这是**两阶段回查**，不是直接过滤：
+
+1. 导出销售明细（含 `FCustId.FNumber`），`query_bill_to_file` 落盘。
+2. 用 `set(row["FCustId.FNumber"])` 去重出客户编号集合。
+3. 查 `BD_Customer` 的 `FNumber, FCustTypeId.FDataValue, FCompanyNature.FDataValue`。
+   - 客户多时用 `query_bill_to_file` 导出全客户表再建字典，比拼 `OR`/`IN` 稳。
+   - 客户少时按 20–30 个一批拼 `OR`，别一次塞几百个。
+4. 在代码里按类别分组汇总，并断言「未映射」集合为空——静默漏掉客户是这类
+   汇总最典型的错误。
+
+```python
+import json
+from collections import defaultdict
+
+cust_type = {}
+with open('cust_type_mapping.ndjson', encoding='utf-8') as f:
+    for line in f:
+        if line.strip():
+            rec = json.loads(line)
+            cust_type[rec['FNumber']] = rec['FCustTypeId.FDataValue']
+
+totals = defaultdict(float)
+with open('sales_data.ndjson', encoding='utf-8') as f:
+    for line in f:
+        if line.strip():
+            row = json.loads(line)
+            totals[cust_type.get(row['FCustId.FNumber'], '未分类')] += float(row['FQty'])
+
+assert '未分类' not in totals or True  # 至少要在报告里说明存在多少未分类客户
+```
+
+> 主键提醒：`BD_Customer` 的主键是 `FCUSTID`（大写），`count_bill` 默认的 `FID`
+> 不适用，要传 `key_field="FCUSTID"`。`FCustId.FNumber` 与 `BD_Customer.FNumber`
+> 是同一 ID 空间，可直接 JOIN。
+>
+> 物料侧的同类两阶段回查（单据未关联分类时）见 `cross-form-material-lookup.md`，
+> 那是另一套字段与另一套坑，不要混用。

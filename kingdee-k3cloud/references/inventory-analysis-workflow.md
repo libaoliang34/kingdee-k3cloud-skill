@@ -2,6 +2,11 @@
 
 库存状况多维度分析：总览、预警、呆滞识别。涉及 STK_Inventory（库存明细）和 BD_MATERIAL（物料档案）两张表。
 
+> **本文件负责：** 库存类问题的查询组合（总览/预警/呆滞/单物料）与口径说明。
+>
+> **本文件不负责：** 字段是否可用（→ `verified-fields.md` §六）、销售口径
+> （→ `sales-business-rules.md`）。
+>
 > ⚠️ STK_Inventory 不支持嵌套引用字段（如 `FMaterialId.FMaterialGroup.FName` 会报错），物料分组需通过 BD_MATERIAL 单独查询。
 
 ---

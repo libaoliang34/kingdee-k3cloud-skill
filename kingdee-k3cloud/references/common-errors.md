@@ -1,5 +1,12 @@
 # 常见错误及解决方案
 
+> **本文件负责：** 报错原文 → 根因 → 下一步动作。包括金蝶业务错误（字段不存在、
+> 业务对象不存在、状态不允许、必录缺失）、认证/角色错误、客户端与传输层故障。
+>
+> **本文件不负责：** 正确的字段名叫什么（→ `verified-fields.md`）、业务口径怎么算
+> （→ `sales-business-rules.md`）、怎么取数/导出（→ `SKILL.md` 与
+> `interaction-rules.md`）。
+
 ---
 
 ## 错误1: 元数据中标识为 XXX 的字段不存在（500）
@@ -103,15 +110,22 @@ Tool result is too large. Maximum size is 1MB.
 
 **解决方案：**
 
-**方案1 — 减少字段：**
+**方案1 — 改用落盘工具（首选）：** 内联返回必然受 1MB / 50,000 行闸门约束；要明细就
+用 `query_bill_to_file` 一次导出到文件，服务端自己翻页、流式写盘，不经过响应体。
+跨度长短不是拆查询的理由（`SKILL.md` 规则 5）。
+
 ```
-# 精简到必要字段
-field_keys: "FBillNo,FDate,FCustId.FName,FAmount"
+query_bill_to_file(form_id="SAL_SaleOrder",
+                   field_keys="FBillNo,FDate,FCustId.FName,FAllAmount_LC",
+                   filter_string="FDate >= '2026-01-01' AND FDate < '2026-04-01'",
+                   output_path="sale_2026q1.ndjson")
 ```
 
-**方案2 — 检查截断标志并翻页：**
+**方案2 — 减少字段：** 只取分析需要的列，不要把所有字段都塞进 `field_keys`。
 
-`query_bill_json` / `query_bill` 的返回结果现在带有分页元数据：
+**方案3 — 检查截断标志并翻页：**
+
+`query_bill_json` / `query_bill` 的返回结果带有分页元数据：
 ```json
 {
   "rows": [...],
@@ -134,13 +148,7 @@ while True:
     start = result["next_start_row"]
 ```
 
-跨月分片（更推荐，避免单月也超限）：
-```python
-for month_filter in ["FDate >= '2025-01-01' AND FDate < '2025-02-01'", ...]:
-    # 对每个月执行上述翻页逻辑
-```
-
-**方案3 — 分步查询：**
+**方案4 — 分步查询：**
 ```
 # 先查编号列表
 field_keys: "FBillNo,FDate"

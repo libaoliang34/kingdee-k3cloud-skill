@@ -1,5 +1,11 @@
 # 已验证字段大全
 
+> **本文件负责：** 每张表单有哪些字段可用、哪些会 500、字段级陷阱（引用后缀、辅助
+> 资料、弹性字段、行级/表头级）。字段名存疑时先查这里。
+>
+> **本文件不负责：** 业务口径（→ `sales-business-rules.md`）、查询与导出流程
+> （→ `SKILL.md`）、错误归因（→ `common-errors.md`）。
+
 所有字段均经过实际测试验证。标记 ✅ 的可直接使用，标记 ❌ 的会触发 500 错误，**禁止使用**。
 
 > **字段不确定时**：调用 `query_metadata(form_id)` 实时验证。返回结果中 `Key` = 可用字段名，`MustInput=1` = 必填，`IsViewVisible=false` = 已废弃/隐藏，`Extends` = 枚举合法值。本文件记录的是已验证的常用字段子集，不是全量字段。
@@ -11,11 +17,12 @@
 > |---|---|---|
 > | 一、二、三（SAL_SaleOrder 表头/表体、SAL_OUTSTOCK） | 作者部署（2026-11 实测） | 标准字段可直接用；自定义字段先验 |
 > | 四、五（STK_InStock、PUR_PurchaseOrder） | 作者部署 | 要，换部署时先 `query_metadata` |
-> | 六、八、九（STK_Inventory、BD_MATERIAL 自定义、BD_Supplier） | 作者早期客户部署（纺织业：纱线/缸号/色号） | 要，弹性字段与自定义前缀几乎必不同 |
+> | 六、七/八（STK_Inventory、BD_Customer/AR_receiveBill） | 作者部署 | 要，自定义字段先验 |
+> | 九、十（BD_MATERIAL 自定义、BD_Supplier） | 作者早期客户部署（纺织业：纱线/缸号/色号） | 要，弹性字段与自定义前缀几乎必不同 |
 >
-> 判断方法：凡是 `F_JR_*` / `F_TRPN_*` 前缀、`FF100001` 这类弹性子字段、以及第 6/9/12/28
-> 列的自定义字段，都当成"需先 `query_metadata` 验一遍"的信号。
-> 每套部署的实测结论请写到**自己的**部署笔记里（例如 `references/this-deployment.md`，
+> 判断方法：凡是 `F_JR_*` / `F_TRPN_*` 前缀、`FF100001` 这类弹性子字段、以及第
+> 6/9/12/13/29 列的自定义字段，都当成"需先 `query_metadata` 验一遍"的信号。
+> 每套部署的实测结论请写到**自己的**部署笔记里（例如 `references/deployment-notes.md`，
 > 该文件应加入 `.gitignore`），不要把私有部署细节提交进本仓库。
 
 ---
@@ -29,8 +36,11 @@
 5. [采购订单 PUR_PurchaseOrder](#五采购订单-pur_purchaseorder)
 6. [库存查询 STK_Inventory](#六库存查询-stk_inventory)
 7. [客户 BD_Customer](#七客户-bd_customer)
-8. [物料 BD_MATERIAL](#八物料-bd_material)
-9. [供应商 BD_Supplier](#九供应商-bd_supplier)
+8. [收款单 AR_receiveBill](#八收款单-ar_receivebill)
+9. [物料 BD_MATERIAL](#九物料-bd_material)
+10. [供应商 BD_Supplier](#十供应商-bd_supplier)
+11. [跨表单通用陷阱（字段级）](#十一跨表单通用陷阱字段级)
+12. [字段级的隐蔽失败](#十二字段级的隐蔽失败)
 
 ---
 
@@ -72,9 +82,32 @@
 
 ### ⚠️ FAllAmount 重要说明
 
-`FAllAmount` 是行级字段：同一订单有多行商品时，每行都会返回该行的金额。查询结果中同一 FBillNo 会出现多条记录。
+`FAllAmount` 是**行级**字段：同一订单有多行商品时，每行返回的是**该行的金额**。
+查询结果中同一 `FBillNo` 会出现多条记录，每条金额不同。
 
-**正确做法：** 按 FBillNo 分组，对同一单号的行金额求和得到订单总额，而非直接将所有行金额相加。
+**正确做法：直接对所有行的 `FAllAmount` 求和。** 行级金额相加就是订单总额，**不要**
+按 `FBillNo` 去重 —— 去重会只保留一行，把其余行的金额丢掉。
+
+```
+订单总额 = Σ FAllAmount            # ✅ 行级，直接加
+```
+
+### ⚠️ 什么时候才需要按 FBillNo 去重
+
+只有**表头级**字段（在每一行里重复出现的同一个值）才需要去重，否则会重复计数。
+
+| 字段层级 | 典型字段 | 聚合方式 |
+|---|---|---|
+| **行级**（每行不同） | `FQty`、`FAllAmount`、`FAllAmount_LC`、`FEntryTaxAmount` | 直接求和 |
+| **表头级**（每行相同） | `FAmount`、`FTaxAmount`、`FBillNo` 计数 | 先按 `FBillNo` 去重再算 |
+
+**怎么判断**：取同一 `FBillNo` 的两行，看该字段的值
+
+- 两个值**不同** → 行级 → 直接加
+- 两个值**相同** → 表头级 → 去重
+
+> 常见错误：把「按 FBillNo 去重」套到 `FAllAmount` 上，导致多行订单只算了第一行的金额，
+> **总额严重偏低且不报错**。这是本 Skill 历史上出现过的最严重口径错误。
 
 ---
 
@@ -108,9 +141,9 @@
 > `FStockId` / `FStockLocId`、行号字段 `FSeq` 可能整个表单都没有。
 > **换部署时先用 `query_metadata("SAL_SaleOrder")` 核对，不要照搬上表。**
 
-### 销售订单默认 28 列网格（用户口径）
+### 销售订单默认 29 列网格（用户口径）
 
-用户问"销售订单"但没指定字段时，默认返回下面这套 28 列网格，而不是随意三列。
+用户问"销售订单"但没指定字段时，默认返回下面这套 29 列网格，而不是随意三列。
 "用户口径"列就是交付时 CSV / Excel 的表头顺序。
 
 | # | 用户口径 | field_keys | 实体 | 说明 |
@@ -127,35 +160,50 @@
 | 10 | 销售员 | `FSalerId.FName` | FBillHead | |
 | 11 | 收货方 | `FReceiveId.FName` | FBillHead | |
 | 12 | 销售方式 | `F_KDF_XSFS.FDataValue` | FBillHead | ⚠️ 自定义 + 辅助资料，见下 |
-| 13 | 商品编码 | `FMaterialId.FNumber` | FSaleOrderEntry | |
-| 14 | 商品名称 | `FMaterialId.FName` | FSaleOrderEntry | |
-| 15 | 规格型号 | `FMaterialId.FSpecification` | FSaleOrderEntry | 语义随部署变化 |
-| 16 | 存货类别 | `FMaterialId.FCategoryID` | FSaleOrderEntry | 已返回显示名，**不加 `.FName`** |
-| 17 | 销售单位 | `FUnitID.FName` | FSaleOrderEntry | 大写 `FUnitID` |
-| 18 | 数量 | `FQty` | FSaleOrderEntry | |
-| 19 | 单价 | `FPrice` | FSaleOrderEntry | |
-| 20 | 含税单价 | `FTaxPrice` | FSaleOrderEntry | |
-| 21 | 税率% | `FEntryTaxRate` | FSaleOrderEntry | |
-| 22 | 税额 | `FEntryTaxAmount` | FSaleOrderEntry | 表体无 `FTaxAmount` |
-| 23 | 金额 | `FAmount` | FSaleOrderEntry | |
-| 24 | 价税合计 | `FAllAmount` | FSaleOrderEntry | 行级，按 `FBillNo` 去重 |
-| 25 | 税额（本位币） | `FTaxAmount_LC` | FSaleOrderEntry | `IsViewVisible=false` 但可查 |
-| 26 | 金额（本位币） | `FAmount_LC` | FSaleOrderEntry | 同上 |
-| 27 | 价税合计（本位币） | `FAllAmount_LC` | FSaleOrderEntry | 同上 |
-| 28 | 分类 | `F_BGP_BigClass.FName` | FSaleOrderEntry | ⚠️ 自定义字段，见下 |
+| 13 | **销售类型** | **`F_BGP_COMBO`** | FBillHead | ✅ 已验证（自定义下拉）；≈`F_BGP_Combo`，写全大写 |
+| 14 | 商品编码 | `FMaterialId.FNumber` | FSaleOrderEntry | |
+| 15 | 商品名称 | `FMaterialId.FName` | FSaleOrderEntry | |
+| 16 | 规格型号 | `FMaterialId.FSpecification` | FSaleOrderEntry | 语义随部署变化 |
+| 17 | 存货类别 | `FMaterialId.FCategoryID` | FSaleOrderEntry | 已返回显示名，**不加 `.FName`** |
+| 18 | 销售单位 | `FUnitID.FName` | FSaleOrderEntry | 大写 `FUnitID` |
+| 19 | 数量 | `FQty` | FSaleOrderEntry | |
+| 20 | 单价 | `FPrice` | FSaleOrderEntry | |
+| 21 | 含税单价 | `FTaxPrice` | FSaleOrderEntry | |
+| 22 | 税率% | `FEntryTaxRate` | FSaleOrderEntry | |
+| 23 | 税额 | `FEntryTaxAmount` | FSaleOrderEntry | 表体无 `FTaxAmount` |
+| 24 | 金额 | `FAmount` | FSaleOrderEntry | |
+| 25 | 价税合计 | `FAllAmount` | FSaleOrderEntry | **行级金额，直接求和，不去重** |
+| 26 | 税额（本位币） | `FTaxAmount_LC` | FSaleOrderEntry | `IsViewVisible=false` 但可查 |
+| 27 | 金额（本位币） | `FAmount_LC` | FSaleOrderEntry | 同上 |
+| 28 | 价税合计（本位币） | `FAllAmount_LC` | FSaleOrderEntry | 同上 |
+| 29 | 分类 | `F_BGP_BigClass.FName` | FSaleOrderEntry | ⚠️ 自定义字段，见下 |
 
-⚠️ 第 6、9、12、28 列是**该公司部署的自定义字段**（前缀 `F_BGP_` / `F_KDF_`），
+⚠️ 第 6、9、12、13、29 列是**该公司部署的自定义字段**（前缀 `F_BGP_` / `F_KDF_`），
 其他部署几乎一定不同。换部署时用 `query_metadata("SAL_SaleOrder")` 按前缀发现，
 把映射补到自己的部署笔记里。前 5、7、8、10-27 列是金蝶标准字段，通用。
 
 **直接可用的整串（本作者部署实测跑通）：**
 
 ```
-FBillTypeID.FName,FBillNo,FDate,FDocumentStatus,FCustId.FName,F_BGP_OutStatus,FSaleOrgId.FName,FSaleDeptId.FName,F_BGP_ASSISTANT.FDataValue,FSalerId.FName,FReceiveId.FName,F_KDF_XSFS.FDataValue,FMaterialId.FNumber,FMaterialId.FName,FMaterialId.FSpecification,FMaterialId.FCategoryID,FUnitID.FName,FQty,FPrice,FTaxPrice,FEntryTaxRate,FEntryTaxAmount,FAmount,FAllAmount,FTaxAmount_LC,FAmount_LC,FAllAmount_LC,F_BGP_BigClass.FName
+FBillTypeID.FName,FBillNo,FDate,FDocumentStatus,FCustId.FName,F_BGP_OutStatus,FSaleOrgId.FName,FSaleDeptId.FName,F_BGP_ASSISTANT.FDataValue,FSalerId.FName,FReceiveId.FName,F_KDF_XSFS.FDataValue,F_BGP_COMBO,FMaterialId.FNumber,FMaterialId.FName,FMaterialId.FSpecification,FMaterialId.FCategoryID,FUnitID.FName,FQty,FPrice,FTaxPrice,FEntryTaxRate,FEntryTaxAmount,FAmount,FAllAmount,FTaxAmount_LC,FAmount_LC,FAllAmount_LC,F_BGP_BigClass.FName
 ```
 
+### ✅ 销售类型 `F_BGP_COMBO`（已验证）
+
+| 中文名 | FieldName（写 `field_keys`） | Key（元数据） | 所在表 |
+|---|---|---|---|
+| 销售类型 | `F_BGP_COMBO` | `F_BGP_Combo` | `SAL_SaleOrder`（`T_SAL_ORDER` 表头） |
+
+- 这是**客户自定义下拉字段**，不是金蝶标准字段；换部署时可能不存在。
+- **`field_keys` 里写全大写 `F_BGP_COMBO`**。Key 列的 `F_BGP_Combo` 是元数据标识，
+  直接拿去做查询键可能报"字段不存在"。
+- 枚举值（含"换货订单"对应哪个）必须取 `query_metadata("SAL_SaleOrder")` 的
+  `Extends`，**不要猜**。
+- 与 `FBillTypeID`（单据类型）、`F_KDF_XSFS`（销售方式）是**三个不同字段**，
+  不要互相替代。销售口径见 `sales-business-rules.md` §三。
+
 **汇总会覆盖网格**：用户要的是 汇总 / 分析 / 排名 / 趋势 / 对比 时，只查计算所需的列，
-在代码里聚合，回答结论与口径，不要把 28 列原样倾倒。
+在代码里聚合，回答结论与口径，不要把 29 列原样倾倒。
 
 ### 辅助资料（type 231）必须用 `.FDataValue`
 
@@ -182,6 +230,36 @@ ElementType 或 `LookUpObject` 指向的是基础资料还是辅助资料。
 注意与 `BD_MATERIAL` 侧相反：在物料表单上 `FCategoryID.FName` / `FCategoryID.FNumber`
 都是可用的。另外，存货类别（`FCategoryID`）和「分类」（`F_BGP_BigClass`，业务大类）
 不是同一列。
+
+### 四级分类：单据明细上可直接取 / 直接过滤（实测）
+
+在产品分类体系落地的部署里，**单据明细行可以直接用嵌套字段取值并过滤**，
+不需要先查 `BD_MATERIAL`：
+
+```text
+FBillNo,FMaterialId.F_BGP_TEXT_BCN,FMaterialId.F_BGP_TEXT_BCN2,FMaterialId.F_BGP_TEXT_BCN3,FMaterialId.F_BGP_TEXT_BCN4
+```
+
+| 级别 | 查询/过滤用（**必须带 `FMaterialId.` 前缀**） | `BD_MATERIAL` 上的元数据 `Key` |
+|---|---|---|
+| 一级分类 | `FMaterialId.F_BGP_TEXT_BCN` | `F_BGP_Text_bcn` |
+| 二级分类 | `FMaterialId.F_BGP_TEXT_BCN2` | `F_BGP_Text_bcn2` |
+| 三级分类 | **`FMaterialId.F_BGP_TEXT_BCN3`** | `F_BGP_Text_bcn3` |
+| 四级分类 | `FMaterialId.F_BGP_TEXT_BCN4` | `F_BGP_Text_bcn4` |
+
+> 🔴 **一律使用 `FMaterialId.` 前缀，禁止使用裸名（`F_BGP_TEXT_BCN*` 不带前缀）。**
+>
+> 裸名**不是**「短写法」，它走的是另一条解析路径（单据表 → 隐式关联进来的
+> `BD_MATERIAL` 物理列），能不能用取决于 `FieldKeys` 里是否出现 `FMaterialId.*`，
+> 而且三级分类在裸名路径下要写 `F_BGP_TEXT_BCN_S0H3`、在前缀路径下要写
+> `F_BGP_TEXT_BCN3` —— 两个命名空间不一致，混写必然踩坑。
+> 完整实测与原理见 `filter-string-forms.md` §五。
+>
+> ⚠️ 过滤时必须用**字符串形式**的 `FilterString`；数组形式不支持自定义嵌套字段。
+> 见 `filter-string-forms.md`。
+>
+> ✅ 已验证单据（2026-12-06）：`SAL_SaleOrder`、`SAL_RETURNNOTICE`、`BGP_ReturnNotice`、
+> `SAL_OUTSTOCK`、`PUR_PurchaseOrder`。
 
 ---
 
@@ -443,7 +521,7 @@ query_metadata(form_id="BD_Customer")
 
 ---
 
-## 七、收款单 AR_receiveBill
+## 八、收款单 AR_receiveBill
 
 > ⚠️ 以下规则仅适用于 AR_receiveBill（收款单）
 
@@ -515,7 +593,7 @@ filter_string="FCONTACTUNIT.FName = '...'"                       # 不能拼 .FN
 
 ---
 
-## 八、物料 BD_MATERIAL
+## 九、物料 BD_MATERIAL
 
 > ⚠️ 以下规则仅适用于 BD_MATERIAL（物料档案）
 
@@ -584,7 +662,7 @@ filter_string="FCONTACTUNIT.FName = '...'"                       # 不能拼 .FN
 
 ---
 
-## 九、供应商 BD_Supplier
+## 十、供应商 BD_Supplier
 
 > ⚠️ 以下规则仅适用于 BD_Supplier（供应商档案）
 > BD_Supplier 由多个实体组成：主表（单据头）+ 多个子表（基本信息、商务信息、财务信息、银行信息、联系人）。
@@ -696,3 +774,41 @@ filter_string="FCONTACTUNIT.FName = '...'"                       # 不能拼 .FN
 | `FBankInfo` | 银行信息（子表，可多行） | t_BD_SupplierBank | FBankCode银行账号 / FBankHolder账户名称 / FOpenBankName开户银行 / FCNAPS联行号 |
 | `FSupplierContact` | 联系人（子表，可多行） | t_BD_SupplierContact | FContact联系人 / FTel电话 / FMobile手机 / FPost职务 |
 | `FLocationInfo` | 组织信息（子表，可多行） | t_BD_SupplierLocation | FLocAddress通讯地址 / FLocTel电话 / FLocMobile手机 |
+
+---
+
+## 十一、跨表单通用陷阱（字段级）
+
+> 这一节收的是「不管查哪张单据都会踩」的字段层陷阱。业务口径（用哪个金额、换货
+> 怎么排除）在 `sales-business-rules.md`；查询流程（怎么取数、怎么翻页）在 `SKILL.md`。
+
+| 现象 | 真相 | 正确做法 |
+|---|---|---|
+| `元数据中标识为X的字段不存在`（500） | 字段名拼错/大小写错/该表单无此键 | 回来本文件核对；不要凭直觉拼 `F*OrgId` 这类名字（见 `sales-business-rules.md` §八） |
+| 元数据里有、查询报「字段不存在」 | 元数据声明不等于物理表有（`FIMAGE` 类系统列、部分 `<PREFIX>_*` 文本列） | 先用 `top_count=5` 探针筛掉会 500 的键，再放大查询；别信元数据的完整性 |
+| 辅助资料（`BOS_ASSISTANTDATA_SELECT`，type 231） | 显示名在 `.FDataValue`，不是 `.FName` | `F_BGP_ASSISTANT.FDataValue`、`F_KDF_XSFS.FDataValue`；写 `.FName` 报「引用字段FName不存在」。判据是字段 ElementType / `LookUpObject`，不是后缀猜 |
+| 普通引用（type 127） | 用 `.FName` / `.FNumber` | `FCustId`、`FSalerId`、`FMaterialId`、`FUnitID` |
+| `FMaterialId.FCategoryID` | 已返回**存货类别显示名**，不能再挂 `.FName` | 直接取值；两级嵌套会 500。它与「分类」（`<PREFIX>_BigClass.FName` 这类业务自定义字段）是两列，问清用户指哪个 |
+| 弹性字段 | 元数据 `Key`（`FAUXPROPID__FF100001`）不可直接查 | 展开成 `FAuxPropId.FF100001.FName`，不要查裸父键 |
+| 单位字段 | `FUnitID`（大写 ID），`FUnitId` 不存在 | `field_keys` 大小写敏感 |
+| 一列为 `null` | 是数据（单据没填），不是键错 | 500 才说明键错；`null` 只说明该行留空 |
+| 可用量 | `FAvailableQty` / `FAuxQty` 不存在；`FAVBQty` 在部分部署返回 0 | 当作**未验证**，先与 K3Cloud 界面对一条；在手库存用 `FQty` / `FBaseQty` |
+| `STK_Inventory` 无 `FNumber` | 物料编码是 `FMaterialId.FNumber` | 数量列 `FQty`（主单位）/ `FBaseQty`（基本单位），按用户口径选，别假设相等 |
+| 跨表单抄客户字段 | `SAL_SaleOrder` 用 `FCustId.FName`；`SAL_OUTSTOCK` / `SAL_DELIVERYNOTICE` 用 `FCustomerID.FName` | 换表单必须重新 `query_metadata` 确认，绝不搬字段名 |
+| 按物料 ID 区间过滤 | 物料 ID 跨产品线交错 | 改用名称/规格前缀（`FSpecification like 'PREFIX%'`、`FNumber like '4.001%'`），见 `fnum-segment-mapping.md` |
+
+---
+
+## 十二、字段级的隐蔽失败
+
+这几条不会报错，只会给你**看起来正常的错数**——比 500 更危险：
+
+1. **`FAllAmount` 是行级金额。** 跨行求和正确；按 `FBillNo` 去重再求和会漏掉多行
+   订单的其余行（且不报错）。表头级字段（`FAmount`、`FTaxAmount`）才需要去重。
+   详见 §一「什么时候才需要按 FBillNo 去重」。销售金额口径一律用 `FAllAmount_LC`。
+2. **嵌套引用的 `like` 会静默返回 0 行。** `FCustId.FName like '%…%'`、
+   `FMaterialId.FName like '%…%'` 不可靠：先取回未过滤数据，在代码里匹配名称。
+3. **`like '%关键词%'` 在部门/组织名上会过度匹配。** 先用 `query_bill_json` 枚举
+   精确名称，再用 `IN ('name1','name2')`。
+4. **引用类表单是独立 ID 空间。** `FID=<lookup id>` 用在 `BD_Saler` / `BD_Department`
+   上会报错或取到错记录；翻页枚举后按 `FNumber` 匹配。

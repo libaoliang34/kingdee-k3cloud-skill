@@ -1,6 +1,6 @@
 # 导出 + 透视分析工作流（销售订单）
 
-用户经常一口气提三件事：把一段时间的销售订单按默认 28 列导成文件，然后像 Excel
+用户经常一口气提三件事：把一段时间的销售订单按默认 29 列导成文件，然后像 Excel
 数据透视图那样按 存货类别 × 销售部门 汇总 数量。本文是确定性配方：用哪个工具落盘、
 透视需要哪些列、以及如何在不打开 Excel 的情况下复现
 （行=存货类别, 列=销售部门, 值=求和:数量, 带分类汇总行）。
@@ -20,20 +20,22 @@
 因为文件在 **server 主机**上，Agent 与服务端不在同一台机器时无法直接读取：向运维
 要向 `KD_EXPORT_DIR` 的路径，或让他们把文件取回来。
 
-## Step 1 — 导出 28 列网格
+## Step 1 — 导出 29 列网格
 
 - `field_keys`：用 [`references/verified-fields.md`](verified-fields.md)
-  §「销售订单默认字段集」里那串可直接粘贴的 28 列，**原样使用**。不要"为了效率"裁剪：
+  §「销售订单默认字段集」里那串可直接粘贴的 29 列，**原样使用**。不要"为了效率"裁剪：
   用户口径是"问销售订单且未指定字段时返回这一整套网格"。
 - 工具选择：
-  - 一个月以内 → `query_bill_to_file`（自动翻页、流式落盘）
-  - 跨月 / 跨季 → `query_bill_range(chunk="month", output_path=...)`
-  - 单月但预估 ≥ 5000 行 → `query_bill_range(chunk="week", output_path=...)`
+  - **默认 `query_bill_to_file`**（自动翻页、流式落盘）。跨度是一个月、一个季度还是
+    一整年都一样——**一次调用，不按时间拆片**（`SKILL.md` 规则 5 第 6–7 条）。
+  - `query_bill_range(chunk=…)` 只在 `query_bill_to_file` **真的返回超时错误**后
+    才用；它不是"跨月就该用"的常规选项，而且业务过滤条件要写进 `extra_filter`，
+    不是 `filter_string`。
 - `format`：`query_bill_to_file` 用 **`csv`**，不要用默认的 `ndjson`——CSV 表头就是
   `field_keys` 的顺序，可以直接进 Excel / pandas；ndjson 还要先 reshape。
-  `query_bill_range` **没有 `format` 参数**，永远写 ndjson：单月以内优先
-  `query_bill_to_file(format="csv")`，跨月不得不用 `query_bill_range` 时，把文件取回
-  本地再转 csv。
+  `query_bill_range` **没有 `format` 参数**，永远写 ndjson：优先
+  `query_bill_to_file(format="csv")`；真到了超时兜底、只能用 `query_bill_range` 时，
+  把文件取回本地再转 csv。
 - `filter_string`：半开区间 + 大写 `AND` —
   `FDate >= '2026-10-01' AND FDate < '2026-11-01'`。
   先跟用户确认口径（自然月 vs 最近 30 天）再定日期。
@@ -44,7 +46,7 @@
 ## Step 2 — 把表头重命名成用户口径
 
 CSV 表头是 `FBillTypeID.FName,FBillNo,...` —— 对 API 正确，对人不可读。把第 1 行改写成
-28 个中文列名，顺序保持不变（即 `verified-fields.md` 映射表的"用户口径"列顺序）。
+29 个中文列名，顺序保持不变（即 `verified-fields.md` 映射表的"用户口径"列顺序）。
 交付物里**不要**留下原始字段名当表头。
 
 ## Step 3 — 透视：行=存货类别, 列=销售部门, 值=求和:数量
@@ -81,7 +83,7 @@ with open(src, encoding="utf-8") as f:
 MCP 工具**只能写 `csv` / `ndjson`**，没有 `.xlsx` 导出。"写入 excel"的实际做法是：
 先导出 CSV，再用 `openpyxl` 在本地生成工作簿。一个文件三张表：
 
-1. `销售订单明细` — 重命名后的 28 列网格，冻结表头，开启自动筛选。
+1. `销售订单明细` — 重命名后的 29 列网格，冻结表头，开启自动筛选。
 2. `透视表` — 按截图版式渲染成普通行：
    `A=存货类别, B=销售部门, C=求和项:数量`，汇总行加粗并在 A 列标 `<类别> 汇总`，
    最后一行总计。
@@ -99,4 +101,4 @@ MCP 工具**只能写 `csv` / `ndjson`**，没有 `.xlsx` 导出。"写入 excel
 | 写入 csv / 导出 csv | Step 1（`format="csv"`）+ Step 2，交付文件路径 |
 | 写入 excel / xlsx | Step 1 + Step 2 + Step 4（openpyxl 工作簿） |
 | 透视图 / 透视表 / 按 X 分析 Y | Step 3，默认版式：行=第一个维度, 列=第二个维度, 值=求和:数量 |
-| 汇总 / 合计 / 排名 | 只跑 Step 3，不要倒 28 列原始数据 |
+| 汇总 / 合计 / 排名 | 只跑 Step 3，不要倒 29 列原始数据 |

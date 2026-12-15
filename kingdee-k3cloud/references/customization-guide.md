@@ -2,6 +2,13 @@
 
 每个金蝶云星空部署都有自己的业务特征，本指南帮助你发现自己系统的字段，将本 Skill 的通用知识与实际部署对齐。
 
+> **本文件负责：** 首次接触一个部署时的探索流程（发现自定义字段、ID 映射、单号规律、
+> 内部客户排除、单据状态枚举），以及把这些事实落到你的部署笔记。
+>
+> **本文件不负责：** 通用字段名（→ `verified-fields.md`）、业务口径
+> （→ `sales-business-rules.md`）。探索结果应写进 `references/deployment-notes.md`，
+> 不要写回本文件。
+
 ---
 
 ## 一、发现自定义字段
@@ -109,12 +116,31 @@ query_bill_json(
 filter_string="... AND FCustId.FName not like '%实际关键词%'"
 ```
 
+> ⚠️ 嵌套引用的 `like` 在单据上不可靠（`FCustId.FName like '%…%'` 可能静默返回 0 行）。
+> 排除规则只在**已确认可用**的部署上使用；否则先取回全量、在代码里过滤。
+
+---
+
+## 五之二、单据状态枚举
+
+`FDocumentStatus` 的取值在所有单据上一致，属于**通用事实**，不用每个部署重新探测：
+
+| 值 | 含义 |
+|---|---|
+| `Z` | 暂存（草稿） |
+| `A` | 创建 |
+| `B` | 审核中 |
+| `C` | 已审核（终态） |
+| `D` | 重新审核 |
+
+业务口径（默认只统计已审核）见 `sales-business-rules.md` §一。
+
 ---
 
 ## 六、常见配置记录模板
 
 首次探索后，将关键配置记录到**自己的部署笔记**里（例如本 skill 的
-`references/this-deployment.md`，该文件应加入 `.gitignore` 不要提交；或存成 Agent 的长期记忆）：
+`references/deployment-notes.md`，该文件应加入 `.gitignore` 不要提交；或存成 Agent 的长期记忆）：
 
 ```
 # 本系统配置
@@ -150,4 +176,4 @@ filter_string="... AND FCustId.FName not like '%实际关键词%'"
 |    |      |
 ```
 
-> 建议将上述配置写到 `references/this-deployment.md`（本地私有，加入 `.gitignore` 不提交）。后续会话加载该文件即可复用这些事实，不必每次重新做一轮元数据探索。
+> 建议将上述配置写到 `references/deployment-notes.md`（本地私有，加入 `.gitignore` 不提交）。后续会话加载该文件即可复用这些事实，不必每次重新做一轮元数据探索。

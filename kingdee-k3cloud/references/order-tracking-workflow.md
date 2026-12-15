@@ -2,6 +2,12 @@
 
 销售和采购订单从创建到完结的全流程查询，包括逾期预警和未关闭订单追踪。
 
+> **本文件负责：** 销售/采购上下游单据链的追踪顺序、各环节用哪张表单与哪些字段、
+> 未关闭与逾期的判据。
+>
+> **本文件不负责：** 销售金额口径（→ `sales-business-rules.md`）、字段可用性
+> （→ `verified-fields.md`）。注意采购侧金额字段与销售侧不同，不要照抄。
+>
 > ⚠️ 不同单据的客户/供应商字段名不同，务必核对本文件中的字段名。
 
 ---
@@ -17,7 +23,7 @@
 ```
 query_bill_json(
   form_id="SAL_SaleOrder",
-  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FAllAmount,FDocumentStatus,FCloseStatus,FDeliveryDate",
+  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FAllAmount_LC,FDocumentStatus,FCloseStatus,FDeliveryDate",
   filter_string="FDate >= '起始日期' AND FDate < '结束日期'",
   top_count=500
 )
@@ -114,7 +120,7 @@ query_bill_json(
 ```
 query_bill_json(
   form_id="SAL_SaleOrder",
-  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FAllAmount,FDocumentStatus,FCloseStatus,FDeliveryDate",
+  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FAllAmount_LC,FDocumentStatus,FCloseStatus,FDeliveryDate",
   filter_string="FCloseStatus = 'A' AND FDocumentStatus = 'C'",
   top_count=500
 )
@@ -141,7 +147,7 @@ query_bill_json(
 ```
 query_bill_json(
   form_id="SAL_SaleOrder",
-  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FDeliveryDate,FAllAmount,FCloseStatus",
+  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FDeliveryDate,FAllAmount_LC,FCloseStatus",
   filter_string="FCloseStatus = 'A' AND FDocumentStatus = 'C' AND FDeliveryDate < '当前日期'",
   top_count=500
 )
@@ -181,7 +187,7 @@ filter_string="FDocumentStatus = 'B'"
 
 | 单据 | 客户/供应商字段 | 金额字段 |
 |------|----------------|----------|
-| SAL_SaleOrder | `FCustId.FName` | `FAllAmount`（行级） |
+| SAL_SaleOrder | `FCustId.FName` | `FAllAmount_LC`（行级，本位币） |
 | SAL_DELIVERYNOTICE | `FCustomerID.FName` | — |
 | SAL_OUTSTOCK | `FCustomerID.FName`（本部署实测；换部署须验证） | — |
 | AR_receiveBill | `FContactUnit.FName` | `FRECTOTALAMOUNTFOR` |

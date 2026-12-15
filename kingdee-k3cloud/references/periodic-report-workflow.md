@@ -2,6 +2,11 @@
 
 周报、月报的标准生成流程，包含日期计算、对比分析模板和输出格式建议。
 
+> **本文件负责：** 周报/月报的日期区间、Top-N 模板、输出格式。
+>
+> **本文件不负责：** 日报（→ `daily-report-workflow.md`）、销售口径
+> （→ `sales-business-rules.md`）、大数据量取数策略（→ `SKILL.md`）。
+
 ---
 
 ## 一、日期区间参考
@@ -31,7 +36,7 @@
 ```
 query_bill_json(
   form_id="SAL_SaleOrder",
-  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FAllAmount,FDocumentStatus",
+  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FAllAmount_LC,FDocumentStatus",
   filter_string="FDate >= '本周起始' AND FDate < '本周结束' AND FDocumentStatus = 'C'",
   top_count=1000
 )
@@ -61,7 +66,7 @@ query_bill_json(
 ```
 query_bill_json(
   form_id="SAL_SaleOrder",
-  field_keys="FBillNo,FDate,FCustId.FName,FAllAmount,FDocumentStatus",
+  field_keys="FBillNo,FDate,FCustId.FName,FAllAmount_LC,FDocumentStatus",
   filter_string="FDate >= '上周起始' AND FDate < '上周结束' AND FDocumentStatus = 'C'",
   top_count=1000
 )
@@ -99,7 +104,7 @@ query_bill_json(
 ```
 query_bill_json(
   form_id="SAL_SaleOrder",
-  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FAllAmount,FDocumentStatus",
+  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FAllAmount_LC,FDocumentStatus",
   filter_string="FDate >= '上月起始' AND FDate < '上月结束' AND FDocumentStatus = 'C'",
   top_count=2000
 )
@@ -109,7 +114,7 @@ query_bill_json(
 ```
 query_bill_json(
   form_id="SAL_SaleOrder",
-  field_keys="FBillNo,FDate,FCustId.FName,FAllAmount,FDocumentStatus",
+  field_keys="FBillNo,FDate,FCustId.FName,FAllAmount_LC,FDocumentStatus",
   filter_string="FDate >= '去年同月起始' AND FDate < '去年同月结束' AND FDocumentStatus = 'C'",
   top_count=2000
 )
@@ -159,34 +164,36 @@ query_bill_json(
 ```
 query_bill_json(
   form_id="SAL_SaleOrder",
-  field_keys="FBillNo,FCustId.FName,FAllAmount",
+  field_keys="FBillNo,FCustId.FName,FAllAmount_LC",
   filter_string="FDate >= '起始' AND FDate < '结束' AND FDocumentStatus = 'C'",
   top_count=2000
 )
 ```
-处理：按 FBillNo 去重 → 按 FCustId.FName 分组求和 → 降序取 Top N
+处理：对 `FAllAmount_LC` 直接求和（行级金额）→ 按 FCustId.FName 分组 → 降序取 Top N；
+订单数另按 `FBillNo` 去重统计
 
 ### 业务员 Top N
 ```
 query_bill_json(
   form_id="SAL_SaleOrder",
-  field_keys="FBillNo,FSalerId.FName,FAllAmount",
+  field_keys="FBillNo,FSalerId.FName,FAllAmount_LC",
   filter_string="FDate >= '起始' AND FDate < '结束' AND FDocumentStatus = 'C'",
   top_count=2000
 )
 ```
-处理：按 FBillNo 去重 → 按 FSalerId.FName 分组求和 → 降序取 Top N
+处理：对 `FAllAmount_LC` 直接求和（行级金额）→ 按 FSalerId.FName 分组 → 降序取 Top N；
+订单数另按 `FBillNo` 去重统计
 
 ### 产品 Top N
 ```
 query_bill_json(
   form_id="SAL_SaleOrder",
-  field_keys="FMaterialId.FName,FQty,FAllAmount",
+  field_keys="FMaterialId.FName,FQty,FAllAmount_LC",
   filter_string="FDate >= '起始' AND FDate < '结束' AND FDocumentStatus = 'C'",
   top_count=2000
 )
 ```
-处理：按 FMaterialId.FName 分组，FQty 和 FAllAmount 分别求和 → 降序取 Top N
+处理：按 FMaterialId.FName 分组，FQty 和 FAllAmount_LC 分别求和 → 降序取 Top N
 
 ---
 
@@ -203,11 +210,13 @@ query_bill_json(
 
 ## 六、报表生成注意事项
 
-1. **FAllAmount 去重**：客户/业务员维度统计时，必须先按 FBillNo 去重，详见 sales-analysis-workflow.md
+1. **FAllAmount_LC 是行级金额**：直接求和，**不要**按 `FBillNo` 去重（去重会漏掉多行
+   订单的其余行）。只有表头级字段才需要去重，判断方法见 `verified-fields.md`
+   §「什么时候才需要按 FBillNo 去重」。
 2. **排除内部采购单**：追加 `AND FCustId.FName not like '%内部客户关键词%'`（替换为实际的内部客户名称特征）
 3. **只统计已审核**：始终加 `FDocumentStatus = 'C'`
-4. **数据量控制**：单日/单周用 `query_bill_all`；单月先 `count_bill`，`is_exact: true`
-   时 `query_bill_all(max_rows=5000)`，否则 `query_bill_range(chunk="week", output_path=...)`；
-   跨季度可单次 `query_bill_range(chunk="month", output_path=...)`；**跨年必须按月分批**
-   （每次 3-4 个月并行），单次全年会 300s 超时。详见 `SKILL.md` §大数据量查询流程。
+4. **数据量控制**：单日/单周用 `query_bill_all`；**单月、跨季、跨年都是
+   `count_bill` + 一次 `query_bill_to_file`**，不要按时间拆片。只有 `query_bill_to_file`
+   真的返回 300s 超时错误、且缩小过滤条件仍复现时，才用 `query_bill_range`
+   （业务条件写进 `extra_filter`）。详见 `SKILL.md` §大数据量查询流程。
 5. **出库单日期**：SAL_OUTSTOCK 用 `FCreateDate` 而非 `FDate`

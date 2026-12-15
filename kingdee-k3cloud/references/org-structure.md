@@ -462,7 +462,7 @@ org = "江苏天眼视力医药科技有限公司"
 # 2) 精确匹配（不要用 like）
 query_bill_json(
     form_id="SAL_SaleOrder",
-    field_keys="FBillNo,FDate,FSaleOrgId.FName,FCustId.FName,FAllAmount",
+    field_keys="FBillNo,FDate,FSaleOrgId.FName,FCustId.FName,FAllAmount_LC",
     filter_string=f"FDate >= '2025-11-01' AND FDate < '2025-11-02' "
                   f"AND FSaleOrgId.FName = '{org}' AND FDocumentStatus = 'C'",
     top_count=2000,
@@ -477,20 +477,22 @@ query_bill_json(
 ```python
 rows = query_bill_all(
     form_id="SAL_SaleOrder",
-    field_keys="FBillNo,FSaleOrgId.FName,FAllAmount",
-    filter_string="FDate >= '2025-11-01' AND FDate < '2025-12-01'",
-    max_rows=5000,
+    field_keys="FBillNo,FSaleOrgId.FName,FAllAmount_LC",
+    filter_string="FDate >= '2025-11-01' AND FDate < '2025-12-01' AND FDocumentStatus = 'C'",
+    max_rows=20000,
 )["rows"]
 
-# FAllAmount 是行级字段，必须按 FBillNo 去重后再加总
-seen, totals = set(), {}
+# 行数较大时改用 query_bill_to_file 落盘再聚合，max_rows 保持默认 500000。
+# FAllAmount_LC 是**行级**金额字段（每行不同）—— 直接求和，不要按 FBillNo 去重
+# （去重会只保留第一行，把多行订单其余行的金额丢掉）
+totals, bills = {}, set()
 for r in rows:
-    bill = r["FBillNo"]
-    if bill in seen:
-        continue
-    seen.add(bill)
     org = r["FSaleOrgId.FName"]
-    totals[org] = totals.get(org, 0) + float(r["FAllAmount"] or 0)
+    totals[org] = totals.get(org, 0) + float(r["FAllAmount_LC"] or 0)
+    bills.add(r["FBillNo"])          # 订单数才需要去重
+
+print(totals)                          # 各组织销售额
+print(len(bills))                      # 订单数（按单号去重）
 ```
 
 ### 简称解析前先自查

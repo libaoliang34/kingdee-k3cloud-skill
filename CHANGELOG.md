@@ -5,14 +5,440 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.16.0] - 2026-12-13
+
+### Fixed — 与 MCP server 1.9.0 实际架构对齐
+
+全面审查后修正技能中与 server 源码不符、彼此冲突、重复的描述。以
+`/data/repos/kingdee-k3cloud-mcp` 的 `server.py` / `tools/*.py` 为准：
+
+- **`order_string` 不存在于 `query_bill_to_file` / `query_bill_range`。** 原文让这两个
+  工具「必须传 `order_string`」「响应里的 `order_string` 为空就必须重跑」，并虚构了
+  `order_source` 字段与「服务端按元数据自动推导排序」的行为——server 里都是
+  `"OrderString": ""` 硬编码，两个工具签名里根本没有该参数。改为：只有
+  `query_bill` / `query_bill_json` / `query_bill_all` 有这个参数；落盘工具的风险是
+  「重行/漏行」，判据改成导出后按唯一键去重再比对合计。
+- **`query_bill_range` 的过滤参数是 `extra_filter`。** 原文写「它静默丢弃
+  `filter_string`」，会让读者以为该工具无法按业务条件过滤；实际是参数名不同，传对了
+  就以 `(extra_filter) AND <日期条件>` 生效。改为正确参数名 + 反向对照验证要求。
+- **`count_bill` 支持 `key_field`。** 原文说「`count_bill` 对 `BD_MATERIAL` /
+  `BD_Customer` 无效，只能用 `query_bill_to_file(max_rows=1000000)` 代替」。server
+  早已有 `key_field` 参数，传 `FMATERIALID` / `FCUSTID` 即可。
+- **`query_bill_range` 没有 `max_rows` 参数。** 原文称它「按分片计 `max_rows`」；实际
+  是服务端硬编码每片 500,000。
+
+### Changed — 消除跨文件矛盾与重复
+
+- **分片策略统一。** `SKILL.md` 规定「不按时间分片」，但
+  `export-and-pivot-workflow.md` / `sales-analysis-workflow.md` /
+  `periodic-report-workflow.md` / `cross-form-material-lookup.md` 仍把
+  `query_bill_range(chunk=...)` 当作跨月常规做法，甚至写「单月 ≥5000 行就 `chunk=week`」。
+  统一为：默认一次 `query_bill_to_file`，仅真实 300s 超时后才用 `query_bill_range`。
+- **金额字段统一 `FAllAmount_LC`。** `sales-analysis-workflow.md` /
+  `periodic-report-workflow.md` / `org-structure.md` / `daily-report-workflow.md`
+  多处用 `FAllAmount`，与 `sales-business-rules.md` §2.2「不得用 `FAllAmount`」直接
+  冲突。销售单场景全部改为本位币字段（采购侧表单字段名不同，保留原样）。
+- **`daily-report-workflow.md` 内部自相矛盾**：Step 1 说「不要按 `FBillNo` 去重」，
+  后文「FAllAmount 去重处理方法」又按 `FBillNo` 分组求和。改为统一「行级直接累加、
+  订单数才去重」。
+- **`tool_call` 桥接说法矛盾**：`SKILL.md` 规则 2 要求经 `tool_call`，Pitfalls 却让
+  「统一用直接工具调用」；`this-deployment.md` 也有同样错误说法。改为：MCP 工具必须
+  经 `tool_call`，报 `'calls' is not valid JSON` 是参数形状问题（一次只发一个本地工具）。
+- **去掉过时的 5000 行上限残留**（`reconciliation-workflow.md` §四、
+  `this-deployment.md` 第 6/21 条），与 `count_bill` 改用 `TopRowCount=0` 的事实一致。
+
+### Changed — 文件归位与去重
+
+- **删除 `references/a1uv-q2-sales.md`**：它是未接入 SKILL.md 路由表的孤儿文件，内容
+  还带一份多余的 skill frontmatter，其余内容与 `this-deployment.md` /
+  `sales-business-rules.md` 重复。其中唯一有价值的「多组织 0 行配对探针」并入
+  `sales-business-rules.md` §6.4。
+- **删除 `references/cross-form-lookup.md`**：与 `customer-query-guide.md` 讲同一件事
+  （客户档案跨表取值），且从未被 SKILL.md 引用。内容并入
+  `customer-query-guide.md`「跨表取客户属性」。
+- **`SKILL.md` 的「自定义配置指南」移出**：它与 `customization-guide.md` 重复，且
+  细节含糊。`SKILL.md` 只留一段指路，具体探索流程归 `customization-guide.md`，
+  `FDocumentStatus` 枚举归该文件的新小节。
+- **`verified-fields.md` 收纳字段级细节**：新增 §十一「跨表单通用陷阱」与 §十二
+  「字段级的隐蔽失败」，`SKILL.md` Pitfalls 里同主题的十余条收敛为一行指针，避免
+  两处漂移。同时修正重复的章节号（两个「七」）与目录。
+- **去掉 `SKILL.md` Pitfalls 中重复的 `max_rows` / `output_path` / spillover 条目**，
+  各保留一处权威描述 + 指针。
+
+### Changed — 职责边界
+
+- 每个 `references/*.md` 开头补一行「本文件负责 / 不负责」，声明它与其他文件的分工。
+- 修正悬空引用：`SOUL.md` §3.2（不存在，该内容本就在 `SKILL.md` 规则 5）、
+  `SKILL.md` 内部「见 §3.1」、`MEDIA:` 误指 `§2.8`（实际是 §2.9「文件交付」）。
+
+### Changed — 并入 Hermes 部署副本内容
+
+- **并入 Hermes 部署副本（`$HERMES_HOME/skills/productivity/kingdee-k3cloud/`）中仅存于
+  该副本的三处内容，之后该副本已删除，本仓库目录成为唯一事实来源：**
+  - `SKILL.md` 贯穿全程三条：明确「思考也要中文」、计划块只需列业务步骤（规则 1）、
+    每次调用后补一句中文小结并禁止 `Used 2 tools` 这类无信息量过场。
+  - `references/interaction-rules.md` 新增 §3.0 交付流程（落盘 → 取返回 `path` →
+    需要 xlsx 时本地转换 → 交付五要素 → `MEDIA:`），§3.4 改为「获取方式要按环境
+    如实说」；禁止事项补充「已导出 Excel 但实际只有 csv」与
+    `[下载](file:///path)` 的反例。
+  - `references/this-deployment.md` 第 16–21 条按序号重排（原 16–21 与 18–21 两段
+    交错，markdownlint MD029 报错），内容未改。
+
+### Changed — 部署笔记改名
+
+- **`references/this-deployment.md` → `references/deployment-notes.md`**，
+  模板同步改为 **`deployment-notes.example.md`**。
+  - 原因：`this-deployment` 是代词式命名，脱离上下文不成立，也不说明文件装的是什么。
+    该文件实际是「这个部署的实测事实 + 已验证基线」，`deployment-notes` 直接说明角色。
+  - **刻意不把客户主体写进文件名**：文件名会出现在 `README.md`、`.gitignore`、
+    `scripts/package_skill.sh` 这些**公开提交**的文件里，写真实法人主体等于绕过
+    仓库刻意做的隐私隔离（见 `package_skill.sh` 顶部注释）。
+  - 同步更新：`.gitignore`（含 ignore 规则与注释）、`scripts/package_skill.sh`
+    的 `private_paths` 排除清单、`SKILL.md` 路由表与正文引用、5 个 `references/*.md`
+    的交叉引用、`README.md` / `README.en.md`。
+  - **`.gitignore` 与 `package_skill.sh` 的行为经复测**：新文件名仍被忽略、仍在
+    打包排除清单内，私有笔记不会进入版本库或 `.skill` 包。
+
+## [1.15.0] - 2026-12-06
 
 ### Changed
-- 同步 MCP Server 1.4.2 的文件导出安全边界（来自上游 #17）：`output_path` 只传
-  文件名，导出到 `KD_EXPORT_DIR` 或独立系统临时目录，不覆盖已有文件，使用返回的
-  绝对 `path` 读取结果；并补充 MCP 1.x 升级说明。
+
+- **计划里禁止出现「读取 skill / references」。** 实际运行中计划被写成：
+
+  ```text
+  1. 读取 references/this-deployment.md 确认 A1-UV 分类字典和字段
+  2. 读取 references/sales-business-rules.md 确认销售统计口径
+  3. 用 count_bill 探测三张单据…
+  ```
+
+  前两条是**内部准备动作**，不是用户能据此判断方向的工作步骤，白白占掉计划的前
+  两位。现明确：**计划只列工具调用与计算**，每条为
+  `编号 + 工具名 + — + 目的`。
+
+- **每次调用改为带编号的结构化块。** 原格式是散句
+  （`现在探测数据量。调用 count_bill，参数…，理由…`），扫读性差。新格式：
+
+  ```markdown
+  **第 1 步 / 共 4 步：探测数据量**
+
+  - 工具：`count_bill`
+  - 参数：`form_id="SAL_SaleOrder"`，`filter_string="…"`
+  - 目的：判断销售订单是否需要分页
+
+  ✅ 结果：销售订单 2,957 行，退货通知单 464 行，退货通知单新 0 行，均未截断。
+  ```
+
+  三个价值：① 编号与计划一致，用户能把「计划的第 2 步」和「正在执行的第 2 步」
+  直接对上；② `工具/参数/目的` 固定小节，扫一眼就知道要点；③ 结果紧跟在块内，
+  不必在对话里另找。
+
+### Note
+
+四处 `SOUL.md`（`/data/services/hermes`、`hermes-dev`、`hermes-agent-prod`、
+`hermes-agent-prod/docker`）已同步为 98 行一致版本，均含上述两条约束。
+**SOUL.md 在进程启动时读取，改完需重启 gateway。**
+
+- 版本 1.14.1 → 1.15.0。
+
+## [1.14.1] - 2026-12-06
+
+### Fixed
+
+- **计划被压成一行。** `SOUL.md` 与技能里的示例都写成
+  `计划：1) … 2) … 3) …` 单行格式，模型照着示例输出，导致计划无法扫读。
+  现改为**编号列表、一步一行**，并在两处都显式标注禁止的单行形态。
+
+  正确：
+
+  ```markdown
+  **计划：**
+
+  1. 用 count_bill 探测三张单据在 2026-11 的数据量
+  2. 用 query_bill_range 按月分片查询，按 A1-UV 四级分类过滤
+  3. 在代码中汇总净销售数量与净销售额
+  4. 输出汇总表格和 CSV 文件
+  ```
+
+  禁止：`❌ 计划：1) … 2) … 3) …`
+
+- 四处 `SOUL.md`（`/data/services/hermes`、`hermes-dev`、
+  `hermes-agent-prod`、`hermes-agent-prod/docker`）已同步为 80 行一致版本，
+  均含 `one step per line` 硬要求。
+
+## [1.14.0] - 2026-12-06
+
+> 本轮修两个"表面看已改、实际未生效"的问题，并新增文件卡片要求。
+
+### 根因：生产环境读的不是我改的那份 SOUL.md
+
+上一版把叙述规则写进了 `/data/services/hermes/SOUL.md`，但**生产 gateway 进程的
+cwd 是 `/data/repos/hermes-agent-prod`**，实际加载的是
+`/data/repos/hermes-agent-prod/SOUL.md`（仍是旧版，含
+`no narrating tool calls the user can see`）。所以规则一直没生效。
+
+已同步四处（每处均先备份 `SOUL.md.bak-<时间戳>`）：
+
+| 位置 | 作用 |
+|---|---|
+| `/data/services/hermes/SOUL.md` | 生产 HERMES_HOME |
+| `/data/repos/hermes-agent-prod/SOUL.md` | **生产进程 cwd —— 真正的加载源** |
+| `/data/services/hermes-dev/SOUL.md` | 开发环境 |
+| `/data/repos/hermes-agent-prod/docker/SOUL.md` | 容器镜像模板 |
 
 ### Added
+
+- **`interaction-rules.md` §3.2.1：交付文件必须输出 Preview 卡片。**
+  Hermes Desktop/Webapp 把下面这行渲染成带「下载」「打开预览」按钮的卡片：
+
+  ```markdown
+  [Preview: 文件名.csv](#preview:<URL编码后的绝对路径>)
+  ```
+
+  已用前端真实正则（`apps/desktop/src/lib/preview-targets.ts` 的
+  `PREVIEW_MARKDOWN_RE`）验证：生成的行能匹配，解码后路径正确。
+  同时给出 `preview_link()` 辅助函数与「不要按客户端能力判断是否输出」的原则
+  （不支持的客户端会退化成普通链接，无害；漏掉用户就得自己去服务器找文件）。
+- **`SKILL.md` 规则 3 补 Preview 卡片要求**，含 `urllib.parse.quote(path, safe='')`
+  编码警告。
+
+### Changed
+
+- **`SKILL.md` 规则 2 补"自检口诀"**：`先把这段话写完，再发工具，顺序不能反。`
+  并明确 `Used 6 tools` / `Reading tool details` 是**工具卡片的自动标题**，
+  不是说明——只写这些等于什么都没说。
+
+- 版本 1.13.0 → 1.14.0。
+
+## [1.13.0] - 2026-12-06
+
+> 本轮定位到一个**根因**：前三轮反复强化「中文思考 + 调用前说明 + 调用后小结」，
+> 但实际使用中依然是英文思考、依然是结果出来后才补工具信息。原因不在技能 ——
+> 在**系统提示词层**。
+
+### 根因
+
+`~/.hermes/SOUL.md`（人格配置，优先级高于技能）里有两句：
+
+```text
+never a replay of the process          ← 压制"调用后小结"
+no narrating tool calls the user can see ← 压制"调用前说明"
+```
+
+技能再怎么要求，都会先被这两句覆盖掉。而「思考用中文」在 SOUL.md 里**完全没提**，
+全局默认是英文。
+
+### Added
+
+- **`interaction-rules.md` §2.5.1：与「简洁/不叙述」类全局指令的冲突处理。**
+  给出三行对照表区分「全局指令压制的冗余」与「本技能要求的narration」：
+
+  | 全局指令压制的是 | 本技能要求的是 |
+  |---|---|
+  | 跑完后复述整段流程 | **执行前**一句话说明下一步要做什么 |
+  | 把工具调用日志当结论 | **执行后**一句话说明拿到了什么 |
+  | 长篇叙述思考过程 | 多步任务的简短计划（3–5 行） |
+
+  并明确：**多步数据查询任务里，本技能的要求优先**，因为一轮 ERP 查询成本高、
+  口径错了要重跑。附自检句：「用户现在能判断我方向对不对吗？不能，就必须写。」
+- **`SKILL.md` 规则 0 补上「改了技能仍无效怎么办」。** 明确指出思考语言由
+  系统提示词/人格配置决定，优先级高于技能；给出可直接粘进人格配置的两句
+  `Always think and answer in Chinese` + `Field names... stay in their original form`。
+- **`SKILL.md` 规则 2 末尾补冲突优先级说明**，指向 §2.5.1。
+
+### Note
+
+本轮同时修改了**部署配置** `/data/services/hermes/SOUL.md`（已备份为
+`SOUL.md.bak-20261206-181700`），追加「Language and narrating data work」一节：
+中文思考 + 计划先行 + 调用前说明 + 调用后小结，并显式声明覆盖上文那两句。
+这一处不是本仓库的文件，但它是这三条规则能否真正生效的关键。
+
+- 版本 1.12.0 → 1.13.0。
+
+## [1.12.0] - 2026-12-06
+
+> 交互契约强化：实际使用中发现四项均未落地 —— 思考仍为英文、调用前无目的说明、
+> 调用后无结果小结、计划未固定。本次把这四项升为硬规则并写进校验清单。
+
+### Added
+
+- **规则 0.5：先给出计划再动手。** 多步任务开工前先列「几步 / 每步什么工具 /
+  怎么算」，用户看过再跑。中途换方案要写“计划调整：…”，不得默默换。
+  实测截图里“先给计划”那段是有效的，本版将其从“偶发好习惯”升为规则。
+- **§2.6：调用后必须补一句中文小结。** 这是最容易漏的一半 —— 工具卡片只显示
+  原始输出，用户需要一句人话总结。给出六类场景（查询/探测/落盘/元数据/失败/空结果）
+  各自必须包含的字段，并附反例（`Used 3 tools`、仅有“已导出”、跑完不说话）。
+- **小结的固定格式**：`✅ 查询完成：销售订单 2,957 行、退货通知单 464 行，
+  均未截断。` —— 至少包含「成功/失败 + 关键数字 + 是否完整」。
+
+### Changed
+
+- **规则 0（中文）补上“思考也算”的落地方法。** 原文只说“思考用中文”，未给可执行
+  动作。新增：**第一句 reasoning 就用中文起头**（“先确认…”、“这里要看…”），
+  不要先写英文再翻译；并说明“思考语言是最容易失守的一项，因为它不可见、
+  没人当场纠正”。
+- **规则 0 的反例清单扩充**：加入 `Reading tool details`（截图里实际出现过的过场）。
+- **硬规则从五条扩到六条**（新增规则 0.5）；`interaction-rules.md` 也从四条扩到五条。
+- `SKILL.md` 的 Procedure 开头从“贯穿全程的两条”改为“三条”（中文 / 计划 /
+  调用前后双向说明）。
+- `SKILL.md` 的 Verification 新增两项：每次调用后都小结过、多步任务先给过计划。
+- `interaction-rules.md` §四的优先级表把“中文”提到第一位（原为“不猜”）。
+- 版本 1.11.0 → 1.12.0。
+
+## [1.11.0] - 2026-12-06
+
+> 实测基础：`SAL_SaleOrder` 2026-11 全量与 `BD_MATERIAL` 209,102 行有分类的物料。
+
+### Fixed
+
+- **「销售类型默认不过滤」是错的，已改为强制排除换货订单。** 原文写
+  「普通查询不按销售类型过滤」，且理由写成「换货订单的数量与价税合计均为 0，
+  留着不影响求和结果」——**数量那半句是错的**。实测 2026-11：换货订单
+  （`F_BGP_COMBO = '2'`）共 5,079 行，贡献 **9,374 件数量** 与仅 19,542.50 金额
+  （其中 5,031 行金额为 0）。不计入排除，销量会虚高而金额几乎不变，错误极隐蔽。
+  新规则：**只要统计数量或金额，就必须加 `F_BGP_COMBO <> '2'`**。
+  同时补充：**不要**改用 `FAllAmount_LC = 0` 排除（会连带剔除 4,966 行正常订单）；
+  另发现备货订单（`4`）金额 100% 为 0，但默认不排除，仅在数字与 ERP 界面不符时提示。
+- **分类字典漏整个`视力保健`分支。** 上一版用 `F_BGP_TEXT_BCN4 <> ''` 作基础过滤，
+  而 83,601 行（~40%）物料只有前三级、无四级值，导致漏掉一级 `视力保健` /
+  二级与三级 `其他视力保健`。已改为 `F_BGP_TEXT_BCN <> ''` 重拉全量
+  （209,102 行），基数从 4/6/32/114 修正为 **5/7/33/114**。
+- **`this-deployment.example.md` 的取数模板同样改用 `BCN <> ''`**，避免其他部署照搬
+  时重踩。
+
+### Added
+
+- **分类识别的四段阶梯（严格按优先级）。** 新增 `sales-business-rules.md` §6.2.1：
+  值字典 → **四级 `BCN4` → 三级 `BCN3` → 二级 `BCN2` → 一级 `BCN`** →
+  规格型号 `FSpecification like` → 商品名称 `FName like`，命中即停。
+  实测每个语义层级的值只落在自己那一级（`非球面晶体`→仅三级、`A1-UV`→仅四级），
+  所以逐级探测可靠。
+- **大小写敏感性实测结论：不需要手工处理。** `=` 与 `like` 都大小写不敏感，
+  `a1-uv` / `A1-uv` / `a1-UV` 均等同 `A1-UV`（均返回 471）；但首尾空格会失败。
+- **跨级重名表（8 个值）。** `医用冷敷贴` 同时是二级/三级/四级，`其他视力保健`
+  是二/三级，`动物晶体`/`动物粘弹剂`/`泪液分泌检测滤纸`/`硬性接触镜验配试纸`/
+  `预装多焦TORIC`/`预装扩景深TORIC` 是三级+四级。遇到时必须**取并集**，
+  否则只取最高优先级那级会漏数据。
+- **回退口径的噪声实测。** `A1-UV`：四级分类 471 个物料 vs 规格型号 703 个
+  （含`人工晶状体包装袋`等非成品）vs 商品名称 200 个 —— 降级到 ⑥⑦ 步时
+  **必须在结论里声明“不是分类口径”**。
+
+### Changed
+
+- `SKILL.md` 规则 4 的「销售类型」「产品分类」两行重写为强制规定。
+- `SKILL.md` Pitfalls 新增四条：换货排除、分类阶梯、跨级重名取并集、大小写不敏感。
+- `SKILL.md` Verification 新增两项：`F_BGP_COMBO <> '2'` 是否存在、分类探测是否按序。
+- 版本 1.10.0 → 1.11.0。
+
+## [1.10.0] - 2026-12-06
+
+> 全部结论来自 2026-12-06 在生产账套（`erp.ebmedical.com`）上的**只读实测**：
+> `BillQuery` / `View` / `QueryBusinessInfo` 三种接口，覆盖 `SAL_SaleOrder`、
+> `SAL_RETURNNOTICE`、`BGP_ReturnNotice`、`SAL_OUTSTOCK`、`PUR_PurchaseOrder`。
+
+### Added
+
+- **四级分类值字典（`this-deployment.md`，私有、不进分发包）。** 从 `BD_MATERIAL`
+  分页拉全 125,501 行后去重，得到一级 4 个 / 二级 6 个 / 三级 32 个 / 四级 114 个
+  取值（共 115 个四元组），按"三级 → 四级"分组列全。用途：用户报一个分类名时
+  先查字典，命中即用，不必重新探测，也不会把它误判成物料名称。
+  已交叉校验：字典 114 个四级值与 ERP 完全一致，**零遗漏、零错字**。
+  同时记录两个实测异常：`AE2UL` 跨 `预装扩景深` / `焦深延长型` 两个三级；
+  7 个四级值等于三级名（`动物晶体`、`医用冷敷贴`、`预装多焦TORIC` 等），
+  说明该物料未录到末级。
+- **`this-deployment.example.md` 新增分类值字典模板**，含取数方式（分页、单次约
+  1 万行上限）与"值等于上级名"异常行的登记格式。
+- **「一律中文」定为规则 0（最高优先级）。** 此前的技能没有任何语言约束，agent
+  可能因为系统提示词/工具 schema 是英文而用英文思考与回复，导致用户在等待过程中
+  看不到可理解的推理与调用意图。新规则要求：**思考过程、工具调用说明、中间结论、
+  最终回答全用中文**；字段名/表单 ID/JSON 键保持原文不翻译；错误原文可原样引用
+  但解读必须中文。完整反例/正例见 `interaction-rules.md` §零。
+- **「调用前先说清楚」写入硬规则 2。** 原规则只要求“调用后留痜”，用户可以看完
+  五个工具卡片后才发现方向错了。现将规则改为**先说明再调用**：每次调用前先用中文
+  写清「为什么调 / 调哪个工具 / 传什么参数」，并显式禁止 `Used 2 tools` /
+  `查询中…` 这类无信息量的过场写法。连续多步任务要逐步说明，不能只在开头说一次。
+  `interaction-rules.md` 新增 §2.0；`SKILL.md` 的 Procedure 段落前加了
+  「贯穿全程的两条」重申这一点。
+
+- **`references/filter-string-forms.md`：`FilterString` 的字符串形式 vs JSON 数组形式。**
+  同一批条件，写成**字符串**能成功，写成**数组**（`[{FieldName,Compare,Value,Left,Right,Logic}]`）
+  会 500。实测能力边界：数组形式**不展开自定义引用属性**——`FMaterialId.FName`、
+  `FMaterialId.FCategoryID`、`FMaterialId.F_BGP_TEXT_BCN*` 全部报
+  `参数FilterString，第N行字段X不存在!`（MsgCode=11）；只有 `FMaterialId.FNumber`、
+  `FSaleOrgId.FName` 等标准引用可用。新文件给出完整对照表、两种「不存在」的
+  MsgCode 判据（9/6 = 名字错，11 = 形式问题）、选型决策树与「过滤是否真的生效」的
+  四步反向验证法。
+- **`filter-string-forms.md` §五：裸名 vs 前缀名（本轮第二个关键发现）。**
+  四级分类字段写裸名（`F_BGP_TEXT_BCN*` 不带 `FMaterialId.`）**也能跑**，但能不能跑
+  取决于 `FieldKeys` 里是否出现 `FMaterialId.*`——因为裸名不是「单据表上的列」，
+  而是**隐式关联进来的 `BD_MATERIAL` 物理列**。实测：`FieldKeys` 带 `FMaterialId.*`
+  时裸 `BCN2`/`BCN4` 可用，去掉后全部报「列名无效」；三级分类在两条路径下名字
+  不同（裸名 `F_BGP_TEXT_BCN_S0H3` / 前缀 `F_BGP_TEXT_BCN3`）。已定论：
+  **分类一律用 `FMaterialId.` 前缀**。
+- **四级分类在单据明细上可直接取值 + 直接过滤（实测）。**
+  `FMaterialId.F_BGP_TEXT_BCN` / `_BCN2` / `_BCN3` / `_BCN4` 在 `SAL_SaleOrder`、
+  `SAL_RETURNNOTICE`、`BGP_ReturnNotice`、`SAL_OUTSTOCK`、`PUR_PurchaseOrder` 上
+  **四个级别全部实测可用**（含过滤，非仅取值）。
+- **退货单表单 ID 与字段全部实测回填。** `SAL_RETURNNOTICE`（退货通知单）、
+  `BGP_ReturnNotice`（退货通知单新，「GSP退货通知单」），日期 `FDate`、数量 `FQty`、
+  金额 `FAllAmount` / `FAllAmount_LC`、税额 `FEntryTaxAmount`、状态 `FDocumentStatus='C'`。
+  原 §五「待实测后回填」的七项清单已全部关闭。
+
+### Fixed
+
+- **三级分类字段名写反了（影响 2 个文件、5 处）。** 原文称「三级分类的 FieldName 是
+  `F_BGP_TEXT_BCN_S0H3`，写 `F_BGP_TEXT_BCN3` 会报字段不存在」——**完全相反**。
+  实测：查询/过滤必须写 `F_BGP_TEXT_BCN3`；`F_BGP_TEXT_BCN_S0H3` 只是元数据的
+  `FieldName`（库表物理列名），写进 `field_keys` / `filter_string` 会 500
+  （`元数据中标识为F_BGP_TEXT_BCN_S0H3的字段不存在`）。已改为「查 `Key` 列，不是
+  `FieldName` 列」的通用规则，并在 `sales-business-rules.md` §6.1.1 附实测对照。
+- **「销售单据不能直接过滤四级分类、必须两阶段」已过期。**
+  `sales-business-rules.md` §6.2 第四步与 `cross-form-material-lookup.md` 整篇原先
+  都以「单据上没有分类字段」为前提。现改为：**优先直接过滤**，两阶段只在 ERP 端
+  尚未关联该单据（症状：500「字段不存在」）时作兜底。
+- **`cross-form-material-lookup.md` 的 `_S0H3` 用作查询键**（3 处：字段说明、
+  `field_keys` 示例、`cat_map` 取值），全部改为 `F_BGP_TEXT_BCN3`。
+- **退货单「符号规则」由推断改为实测。** 本部署退货数量/金额在 API 中是**正数**，
+  净额必须主动相减；原文按「可能为负数红字」的两种形态并列，容易导致重复取负。
+- **`SKILL.md` Pitfalls 补充硬结论**：`FilterString` 两种形式的能力差异、
+  分类可直接过滤、**分类一律用 `FMaterialId.` 前缀且禁止裸名**、不再推荐
+  `F_<PRE>_BaseProperty_xxx` 物理列。
+
+### Changed
+
+- **`SKILL.md` 四条硬规则 → 五条硬规则**（新增规则 0 一律中文）。
+- **`interaction-rules.md` 三条硬规则 → 四条**（新增「一律中文」）。
+- `SKILL.md` 的 `## Verification` 新增三项校验：全程中文、每次调用前都已说明、
+  分类字段带 `FMaterialId.` 前缀。
+- `sales-business-rules.md` §1.1 / §4.2 的退货单表单 ID 从「⚠️ 需验证」改为已实测值。
+- `SKILL.md` 的 reference 路由表新增 `filter-string-forms.md`，
+  `cross-form-material-lookup.md` 条目标注「仅作兜底」。
+- 版本 1.8.0 → 1.10.0。
+
+## [1.8.0] - 2026-12-05
+
+### Added
+- **`references/interaction-rules.md`：交互规范（澄清 / 留痕 / 文件交付）。**
+之前 agent 遇到"这个客户查不到"会直接放弃或编一个名字；遇到文件导出会编造一个路径。
+新文件规定：候选值只能来自真实查询（`ORG_Organizations` / `BD_Department` /
+`BD_Customer` / `query_metadata` 的 `Extends`），空结果要说"没查到"而不是猜；每次
+工具调用必须留痕五项（工具名、form_id、filter、返回行数、是否截断）；文件交付必须
+给真实 `path` + `row_count` + 预览，禁止伪造链接。同时确立四条硬规则的优先级。
+- **`references/sales-business-rules.md`：销售口径单一事实源。**
+把散落在多个 workflow 里的销售统计口径收拢：默认只算已审核（`FDocumentStatus='C'`）、
+字段映射（`FDate` / `FQty` / `FAllAmount_LC`）、**行级 vs 表头级判别法**（同一表头
+多行取值相同即为表头级，需去重；不同则为行级，直接求和）、净销售三段公式与换货排除、
+四级分类识别、退货单核验清单。
+- **`SKILL.md` §四条硬规则**（不猜先问 / 调用留痕 / 文件真实可交付 / 销售固定口径），
+置于文件最前，明确优先于其余内容。
+- **销售类型字段 `F_BGP_COMBO` 已确认。** 记入 `verified-fields.md` 默认网格第 13 列
+与 `sales-business-rules.md` §3.1，并附三向辨析表（`F_BGP_COMBO` 销售类型 vs
+`FBillTypeID` 单据类型 vs `F_KDF_XSFS` 销售方式），避免把三者混用。
+- **物料四级分类字段名确认（含最大的坑）。** 一级 `F_BGP_TEXT_BCN`、二级
+`F_BGP_TEXT_BCN2`、**三级 `F_BGP_TEXT_BCN_S0H3`**、四级 `F_BGP_TEXT_BCN4`（均在
+`BD_MATERIAL`）。三级是 `_S0H3` 而不是 `_BCN3`——只有它的 Key 才叫
+`F_BGP_Text_bcn3`，按 Key 写会报字段不存在。
+- **`org-structure.md` §五 持股性质与业务板块**，并补充母公司/板块归口信息。
+
 - **`references/write-operations.md`：7 个写工具的完整使用指南**（本轮最大缺口）。
   此前 `save_bill` / `submit_bill` / `audit_bill` / `unaudit_bill` / `delete_bill` /
   `execute_operation` / `push_bill` 在全技能里合计只出现 1–4 次，只有一行
@@ -29,7 +455,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   错误形状一节列出 `authentication_failed` / `insufficient_role` /
   `kd_username_missing` / 只读模式 / 参数校验五类自造信封。
 
+### Changed
+- 同步 MCP Server 1.4.2 的文件导出安全边界（来自上游 #17）：`output_path` 只传
+  文件名，导出到 `KD_EXPORT_DIR` 或独立系统临时目录，不覆盖已有文件，使用返回的
+  绝对 `path` 读取结果；并补充 MCP 1.x 升级说明。
+
+- `SKILL.md` Procedure 第 7 步与 `常用操作速查` 的写操作小节改为指向
+  `references/write-operations.md`，不再保留三行骨架示例。
+
 ### Fixed
+- **`FAllAmount` 去重建议是严重错误（影响 5 个文件）。** 原文在
+  `verified-fields.md`、`sales-analysis-workflow.md`、`daily-report-workflow.md`、
+  `periodic-report-workflow.md`、`org-structure.md` 五处建议对 `FAllAmount` 去重后
+  求和。但 `FAllAmount` 是**表体行级金额**，去重会把同金额的多行合并，静默低估
+  200–300%，且不报任何错。现统一改为"行级金额直接求和，只有表头级字段才去重"，并
+  补上两行取值对比的判别方法；`org-structure.md` 里那段可执行代码也已修正。
+- **`verified-fields.md` 韩文字符污染**：`행级` → `行级`。
+- **删除空的 `.markdownlint-cli2.jsonc`**（0 字节，导致 lint 完全失效）。
+
 - **`max_rows` 语义纠正（重要）。** 原文称"超过 50 万行要按月分片"，暗示
   `max_rows` 是**总量**上限。源码与实测均表明它是**按调用/按分片**生效：
   `query_bill_range(output_path=...)` 把 `max_rows` 传给**每个日期分片**的内层流式写入，
@@ -48,11 +491,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`query_bill_to_file` 没有 `order_string` 参数**（源码硬编码 `OrderString: ""`），
   需要排序时应在本地排序或改用 `query_bill_json`。已补入 Pitfalls。
 
-### Changed
-- `SKILL.md` Procedure 第 7 步与 `常用操作速查` 的写操作小节改为指向
-  `references/write-operations.md`，不再保留三行骨架示例。
-
 ## [1.7.0] - 2026-12-04
+
+> 本版本起改为在 fork `libaoliang34/kingdee-k3cloud-skill` 上维护，上游无对应 tag，
+> 故不设 compare 链接（会 404）。变更全文见本节。
 
 ### Security
 - **删除「直连 ERP API 绕过 MCP 角色层」的建议**（`SKILL.md` §Prerequisites）。原
@@ -208,8 +650,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `references/periodic-report-workflow.md`, `customization-guide.md`
 - GitHub Actions release workflow: packages `.skill` file on tag push
 
-[Unreleased]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.7.0...HEAD
-[1.7.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.5.0...v1.7.0
+[1.16.0]: https://github.com/libaoliang34/kingdee-k3cloud-skill/compare/v1.15.0...v1.16.0
+[1.8.0]: https://github.com/libaoliang34/kingdee-k3cloud-skill/releases
 [1.5.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.3.0...v1.3.1
