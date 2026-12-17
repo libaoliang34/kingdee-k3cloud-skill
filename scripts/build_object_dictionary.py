@@ -265,9 +265,10 @@ def key_of(keys: set[str], wanted: tuple[str, ...]) -> str:
 def candidate_form_id(table: str) -> str:
     """表名去掉 `T_` / `V_` / `t_` 前缀，作为 `form_id` 的候选写法。
 
-    这是**候选**，不是结论：`form_id` 由 BOS 元数据决定、大小写敏感，而表名不携带
-    这个信息（本账套 `T_AR_RECEIVABLE` 对应的 form_id 是 `AR_receivable`，小写 r）。
-    用法是先按候选 `query_metadata` 验一次，报「业务对象不存在」时再调大小写。
+    这是**候选**，不是结论：`form_id` 由 BOS 元数据决定，而表名不携带这个信息
+    （本账套 `T_AR_RECEIVABLE` 对应的权威 form_id 是 `AR_receivable`，小写 r ——
+    大小写不同的写法都能查到，但返回的 `Id` 才是该记下来的值）。
+    用法是先按候选 `query_metadata` 验一次，取返回的 `Id` 作为最终写法。
     """
     return re.sub(r"^[TtVv]{1,2}_", "", table)
 
@@ -427,7 +428,9 @@ def render_domain(stem: str, items: list[dict], total: int) -> str:
         "> `../shared/field-reference.md`。",
         ">",
         "> **`form_id` 候选 ≠ `form_id`。** 候选是表名去掉 `T_`/`V_` 前缀，而 `form_id`",
-        "> 由 BOS 元数据决定、大小写敏感。报「业务对象不存在」时换一次大小写。",
+        "> 由 BOS 元数据决定。大小写不敏感（`AR_RECEIVABLE` 与 `AR_receivable` 都能查），",
+        "> 但**返回的 `Id` 才是权威写法**，记它。报「业务对象不存在」说明名字本身错，",
+        "> 换大小写救不回来 —— 该 `query_metadata` 重新探名。",
         ">",
         "> **日期/状态键的拼法不统一**（`FDate` 与 `FDATE` 并存、两条独立的轴）。",
         "> 照抄本表的拼法；写错就是 500，而写错的 0 行结果与「确实没数据」长得一样。",
@@ -499,7 +502,8 @@ INDEX_HEAD = """# 对象总表（`form_id` ↔ 中文名）
 > 逐对象的字段清单在 `fields/<form_id>.md`（仅常查对象有）。
 >
 > `form_id` 候选 = 表名去掉 `T_`/`V_` 前缀，**不是**结论：`form_id` 由 BOS 元数据
-> 决定、大小写敏感。本账套已知反例：`T_AR_RECEIVABLE` → `AR_receivable`（小写 r）。
+> 决定。大小写不敏感，但**返回的 `Id` 才是权威写法** —— 本账套 `T_AR_RECEIVABLE`
+> 的权威值是 `AR_receivable`（小写 r），照抄这个。
 >
 > **`V_` = 视图。** 视图字段远少于真实表单，且日期/状态键的拼法可能与主表不同。
 > 首实体落在 `V_*` 上的对象，本账套的导出里**没有**它的主表结构 —— 要用真实字段
@@ -705,18 +709,25 @@ def main(argv: list[str]) -> int:
 
     # fields/<form_id>.md 的文件名在理论上可能撞（同 form_id 不同对象）。
     # 撞了就把业务域拼进去，并在日志里点名 —— 静默覆盖等于丢字段。
-    seen: dict[str, str] = {}
+    # 注意：拼域之后**仍可能撞**（`KDS_RPT` 有 10 个对象、`ORG_ORGANIZATIONS` 有 4 个
+    # 都落在同一域），所以必须循环加序号直到唯一，不能用一次 if。
+    seen: set[str] = set()
     collisions = []
     for r in recs:
         if r["tier"] == "cold":
             continue
-        if r["fname"] in seen:
-            collisions.append((r["fname"], seen[r["fname"]], r["name"]))
-            r["fname"] = _safe_filename(f"{r['form_id']}__{r['domain']}")
-        else:
-            seen[r["fname"]] = r["name"]
-    for stem, a, b in collisions:
-        print(f"  field-file collision on {stem}: {a} / {b} -> renamed", file=sys.stderr)
+        base = r["fname"]
+        if base in seen:
+            base = _safe_filename(f"{r['form_id']}__{r['domain']}")
+            n = 2
+            while base in seen:
+                base = _safe_filename(f"{r['form_id']}__{r['domain']}__{n}")
+                n += 1
+            collisions.append((r["fname"], r["name"], base))
+            r["fname"] = base
+        seen.add(r["fname"])
+    for stem, name, new in collisions:
+        print(f"  field-file collision on {stem}: {name} -> {new}", file=sys.stderr)
 
     by_domain: dict[str, list[dict]] = defaultdict(list)
     for r in recs:

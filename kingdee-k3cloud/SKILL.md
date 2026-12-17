@@ -389,10 +389,11 @@ workflow recipes that the tool schema alone does not.
 先 `query_metadata` 探（或问用户），不要用一个「看起来像」的邻近名替代，失败方式与
 不存在的表单完全相同。
 
-应收单大小写随部署变化：有的实例只认 `AR_receivable`（小写 `r`）。同理
-**表单 ID 逐部署大小写敏感**：有的实例把客户拼成 `BD_CUSTOMER`，`BD_Customer` 报
-业务对象不存在。首次接触时用 `query_metadata` 验，并记进自己的
-`references/shared/account-facts.md`。该文件建议的章节：基本信息 / 表单 ID /
+**表单 ID 大小写不敏感**：`BD_Customer` / `BD_CUSTOMER`、`AR_receivable` /
+`AR_RECEIVABLE` 都能查到同一对象（2026-12 实测）。报「业务对象不存在」是名字本身
+错，换大小写救不回来 —— 该 `query_metadata` 重新探名（或 `references/objects/index.md`
+搜中文名拿候选）。查到后把返回的 `Id` 记进自己的
+`references/shared/account-facts.md`，别记自己输进去的写法。该文件建议的章节：基本信息 / 表单 ID /
 自定义字段 / 分类字典 / ID 映射 / 单号前缀 / 踩过的坑。
 
 ### Field naming
@@ -464,7 +465,9 @@ tool call; the MCP tools write csv/ndjson only, never `.xlsx`.
      `手术产品/人工晶状体/非球面晶体/A1-UV`。字典命中就直接用，不要重新推断，
      更不要改成 `FMaterialId.FName like` 去查物料名称。
    - **报「业务对象不存在」时不要连猜三个名字。** 去 `references/objects/index.md` 按
-     中文名搜候选，或换一次大小写（本账套已知 `T_AR_RECEIVABLE` → `AR_receivable`）。
+     中文名搜候选，再 `query_metadata` 取返回的 `Id`。**换大小写救不回来** —— 名称匹配
+     是大小写不敏感的，报错说明名字本身错（本账套 `T_AR_RECEIVABLE` 的权威值是
+     `AR_receivable`，与表名候选不同，但大写写法同样能查到）。
 2. **Decide the shape of the answer.** A list/detail question gets the column grid; a
    汇总/分析/排名/趋势/对比 question gets the computed result and its basis. Do not ship 29
    columns when the question asked for a number.

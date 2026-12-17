@@ -5,6 +5,85 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.23.0] - 2026-12-17
+
+### Fixed — 「`form_id` 大小写敏感」是错的（实测推翻，波及 16 处）
+
+技能库从 1.x 早期就一直写「`form_id` 大小写敏感，报业务对象不存在时换一次大小写」，
+并拿 `T_AR_RECEIVABLE` → `AR_receivable`（小写 r）当证据。**2026-12-17 对活账套实测，
+这条结论是错的**：
+
+| 写法 | `query_metadata` | `query_bill_json` |
+|---|---|---|
+| `AR_RECEIVABLE` | OK，返回 `Id` = `AR_receivable` | 1 行 |
+| `AR_receivable` | OK | 1 行 |
+| `AR_Receivable` | OK | 1 行 |
+| `AR_NOSUCHTHING` | **500「业务对象不存在」** | — |
+
+`BD_Customer`/`BD_CUSTOMER`、`GL_VOUCHER`/`gl_voucher`、`BD_MATERIAL`/`bd_material`、
+`AP_PAYBILL`/`ap_paybill`、`BD_Supplier`/`BD_SUPPLIER`、`PRD_MO`/`prd_mo` 同样全部等价。
+`field_keys`（`FNumber`/`fnumber`/`FNUMBER`）与 `order_string`（`FMATERIALID ASC`/
+`fmaterialid asc`）也一样大小写不敏感。
+
+**真实规则**：服务端按大小写不敏感匹配名称，**返回的 `Id` 才是权威写法**；报「业务
+对象不存在」（MsgCode 4）只说明**名字本身错**，换大小写救不回来。
+
+修正位置（`objects/` 下的通过改生成器生效）：
+
+- `scripts/build_object_dictionary.py` —— `candidate_form_id()` 注释、域文件头、`index.md` 头
+- `objects/index.md` 与 14 个 `objects/<域>.md`（「报业务对象不存在时换一次大小写」已删）
+- `shared/object-model.md` §二（`form_id` 从哪来）
+- `SKILL.md` 规则区与 Procedure 第 1 步
+- `shared/field-reference.md` §十一「单位字段」行
+
+### Fixed — `FUnitID` 那条「大小写敏感」佐证也是假的
+
+`field-reference.md` §十一原来写「单位字段 `FUnitID`（大写 ID），`FUnitId` 不存在 →
+`field_keys` 大小写敏感」。实测：
+
+```
+SAL_SaleOrder : FUnitID / FUnitId / funitid  三者均可用
+AR_receivable : FUnitID / FUnitId / funitid  三者均报「字段不存在」
+```
+
+真因是**应收单没有单位字段**（销售订单有），与大小写无关。该行的「正确做法」改为
+「换表单时重新 `query_metadata` 确认，不要靠改大小写试」。
+
+### Fixed — 字段文件重名只去重一次，25 份字段清单被静默覆盖
+
+`build_object_dictionary.py` 的防冲突重命名原来是单次 `if`：撞名时改成
+`{form_id}__{domain}`，但**拼域之后仍会撞**（`KDS_RPT` 有 10 个对象、
+`ORG_ORGANIZATIONS` 有 4 个、`GL_VOUCHER`/`AP_PAYMATCHLOG`/`BAS_BSBILLMAP` 各 3 个
+都落在同一域）。结果：写出 563 份、磁盘只剩 538 份 —— 后写的静默覆盖前一份，索引
+链接指向了错的单据。
+
+改为循环加序号直到唯一（`{form_id}__{domain}__2`、`__3` …），并让日志点名每处改号。
+现在 `fields/*.md` 的写出数（563）与磁盘数一致。
+
+### Changed — `references/shared/account-facts.md` 瘦身（保留全部实测结论）
+
+该文件是账套私有的实测记录（gitignore + 打包排除），与 `references/objects/` 分工如下：
+
+- `objects/` 是**元数据派生的候选**，脚本重建会整个覆盖，无法承载批注；
+- `account-facts.md` 是**实测推翻了什么**，以及元数据里根本没有的东西。
+
+删掉与 `objects/` 逐字重复的部分，其余全部保留：
+
+- 应收单字段映射表 → 指向 `field-reference.md` §13.2（那里是唯一定义处），只留本账套
+  实测坑与正负语义（`objects/` 不含业务口径）；
+- 日期/状态键的**全量分布数字** → 指向 `objects/index.md`，保留**交叉分布表**（表里
+  一列看不出来的信息）、元数据自身拼写错误（`FSTatus`、`FDocumentstatus`）、视图与
+  主表拼法差异。
+
+保留不动：已验证 `Id` 表与不存在表单清单、排序键已知偏差（`BD_OPERATORGROUP`
+声明 `PK=FOPERATORGROUPID` 但物理表无此列）、收款单/付款单三金额层次、分类值字典
+（114 个四级值）、销售基线 #1–#29、错误原文→根因表、私有数据文件索引。
+
+### Added — `objects/README.md` 明确「生成的推荐值会被实测推翻」
+
+新增一段指向 `account-facts.md` 的偏差记录，以 `BD_OPERATORGROUP` 为例说明元数据声明
+的 `PK` ≠ 物理表有这列，并声明本目录不含业务口径、分类值字典、基线数字。
+
 ## [1.22.0] - 2026-12-17
 
 ### Added — 排序键 skills：每张单据推荐 `order_string`
@@ -923,6 +1002,7 @@ no narrating tool calls the user can see ← 压制"调用前说明"
 - `references/periodic-report-workflow.md`, `customization-guide.md`
 - GitHub Actions release workflow: packages `.skill` file on tag push
 
+[1.23.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.22.0...v1.23.0
 [1.22.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.20.0...v1.21.0
 [1.20.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.19.0...v1.20.0

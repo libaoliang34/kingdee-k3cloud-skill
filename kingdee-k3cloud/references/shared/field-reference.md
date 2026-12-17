@@ -841,7 +841,7 @@ filter_string="FCONTACTUNIT.FName = '...'"                       # 不能拼 .FN
 | 普通引用（type 127） | 用 `.FName` / `.FNumber` | `FCustId`、`FSalerId`、`FMaterialId`、`FUnitID` |
 | `FMaterialId.FCategoryID` | 已返回**存货类别显示名**，不能再挂 `.FName` | 直接取值；两级嵌套会 500。它与「分类」（`<PREFIX>_BigClass.FName` 这类业务自定义字段）是两列，问清用户指哪个 |
 | 弹性字段 | 元数据 `Key`（`FAUXPROPID__FF100001`）不可直接查 | 展开成 `FAuxPropId.FF100001.FName`，不要查裸父键 |
-| 单位字段 | `FUnitID`（大写 ID），`FUnitId` 不存在 | `field_keys` 大小写敏感 |
+| 单位字段 `FUnitID` 报「不存在」 | 不是大小写问题：`FUnitID`/`FUnitId`/`funitid` 三种写法都能查（**`field_keys` 大小写不敏感**） | 这张单据真的没有单位字段，例如 `AR_receivable`。换表单时重新 `query_metadata` 确认，不要靠改大小写试 |
 | 一列为 `null` | 是数据（单据没填），不是键错 | 500 才说明键错；`null` 只说明该行留空 |
 | 可用量 | `FAvailableQty` / `FAuxQty` 不存在；`FAVBQty` 在部分部署返回 0 | 当作**未验证**，先与 K3Cloud 界面对一条；在手库存用 `FQty` / `FBaseQty` |
 | `STK_Inventory` 无 `FNumber` | 物料编码是 `FMaterialId.FNumber` | 数量列 `FQty`（主单位）/ `FBaseQty`（基本单位），按用户口径选，别假设相等 |

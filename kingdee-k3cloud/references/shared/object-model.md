@@ -25,14 +25,16 @@
 
 ## 二、`form_id` 从哪来
 
-`form_id` 由 BOS 元数据决定，**大小写敏感**，写错报「业务对象不存在」（MsgCode 4）。
+`form_id` 由 BOS 元数据决定。**大小写不敏感** —— `AR_RECEIVABLE`、`AR_receivable`、
+`AR_Receivable` 都能查（实测 2026-12），但返回的 `Id` 才是权威写法，记那个。
+报「业务对象不存在」（MsgCode 4）说明**名字本身错**，换大小写救不回来。
 四个来源，按可靠性排序：
 
 1. **`query_metadata` 的返回**里有 `Id` —— 前提是你已经猜对了入参。
 2. **本账套已验证记录** → `references/shared/account-facts.md`「表单 ID 核对结果」。
 3. **`references/objects/*.md` 的「`form_id` 候选」列** —— 表名去掉 `T_` / `V_` 前缀。
-   这是**候选**，不是结论。本账套已知反例：`T_AR_RECEIVABLE` 对应的 `form_id` 是
-   `AR_receivable`（小写 `r`），大写写法报业务对象不存在。
+   这是**候选**，不是结论。本账套 `T_AR_RECEIVABLE` 的权威 `form_id` 是
+   `AR_receivable`（小写 `r`），与候选写法不同，以 `query_metadata` 返回的 `Id` 为准。
 4. **用户直接给。**
 
 **不要**靠「看起来像」拼 `form_id`（`SAL_OutStock`、`STK_OutStock`、`RC_AR_RECEIVE`）。
