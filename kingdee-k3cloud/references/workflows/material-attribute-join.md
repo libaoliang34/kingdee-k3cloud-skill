@@ -3,16 +3,16 @@
 > **本文件负责：** 当单据上没有直接关联物料属性时，怎么用「单据 → 物料编号 →
 > `BD_MATERIAL` → 回连」的两阶段流程把属性补回来，以及这样做的代价与陷阱。
 >
-> **本文件不负责：** 分类字段名与过滤语法（→ `sales-business-rules.md` §六、
-> `filter-string-forms.md`）、字段是否存在（→ `field-reference.md`）、
-> 账套内的物料编码分段（→ `material-code-segments.md`）。
+> **本文件不负责：** 分类字段名与过滤语法（→ `references/rules/sales-business-rules.md` §六、
+> `references/shared/filter-string-forms.md`）、字段是否存在（→ `references/shared/field-reference.md`）、
+> 账套内的物料编码分段（→ `references/workflows/material-code-segments.md`）。
 >
 > **先读这条：多数情况下你不需要本文的两阶段流程。**
 >
 > 单据明细行上可以通过 `FMaterialId.<属性字段>` **直接取值并过滤**物料的自定义属性，
 > 包括四级分类（`FMaterialId.F_BGP_TEXT_BCN` / `_BCN2` / `_BCN3` / `_BCN4`）。
 > 已在 `SAL_SaleOrder` / `SAL_RETURNNOTICE` / `BGP_ReturnNotice` / `SAL_OUTSTOCK` /
-> `PUR_PurchaseOrder` 上实测通过（2026-12-06）。见 `sales-business-rules.md` §6.2 第四步。
+> `PUR_PurchaseOrder` 上实测通过（2026-12-06）。见 `references/rules/sales-business-rules.md` §6.2 第四步。
 >
 > **先试直接过滤；只有在它因 ERP 未关联而报「字段不存在」时，才用本文的两阶段兜底。**
 >
@@ -55,7 +55,7 @@ The fields live on `BD_MATERIAL`。**注意这里是查 `BD_MATERIAL` 表单本�
 > | 单据明细（`SAL_SaleOrder` 等） | **必须** `FMaterialId.F_BGP_TEXT_BCN*` |
 > | 物料主数据（`BD_MATERIAL`） | 直接 `F_BGP_TEXT_BCN*`（表单本身就是物料表） |
 >
-> 在单据上**禁止**用裸名——裸名会依赖隐式关联，见 `filter-string-forms.md` §五。
+> 在单据上**禁止**用裸名——裸名会依赖隐式关联，见 `references/shared/filter-string-forms.md` §五。
 >
 > 三级分类在两处都写 `F_BGP_TEXT_BCN3`。`F_BGP_TEXT_BCN_S0H3` 只是库表物理列名，
 > 除调试 SQL 外不要使用。
@@ -127,10 +127,10 @@ The fields live on `BD_MATERIAL`。**注意这里是查 `BD_MATERIAL` 表单本�
   500「字段不存在」= 未关联，才走本文流程。
 - **已关联时的过滤必须用字符串形式的 `FilterString`。** 数组
   （`[{FieldName,Compare,...}]`）形式不展开自定义引用属性，会报
-  「参数FilterString，第N行字段...不存在!」。详见 `filter-string-forms.md`。
+  「参数FilterString，第N行字段...不存在!」。详见 `references/shared/filter-string-forms.md`。
 - **单据上用 `FMaterialId.` 前缀，`BD_MATERIAL` 上用裸名。** 这是两个不同的查询
   上下文。在单据上写裸名 `F_BGP_TEXT_BCN*` 会依赖隐式关联，`FieldKeys` 一变就失效
-  （见 `filter-string-forms.md` §五）。
+  （见 `references/shared/filter-string-forms.md` §五）。
 - **`F_BGP_TEXT_BCN_S0H3` 是库表物理列名，不是查询用的名字。** 元数据里它的 `Key`
   是 `F_BGP_Text_bcn3`，写进 `field_keys` / `filter_string` 一律用 `F_BGP_TEXT_BCN3`。
 - **grep -oP preserves JSON quotes.** When extracting values from `"FMaterialId.FNumber": "4.001.006.0001.0057"`,

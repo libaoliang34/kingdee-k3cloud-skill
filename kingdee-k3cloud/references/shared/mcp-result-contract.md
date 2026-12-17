@@ -4,8 +4,8 @@
 > 的数据是完整的**、**汇总金额的三项核对（§3.4，交付前必跑）**、以及 **CSV 落盘
 > 文件的单元格约定**（BOM 与公式前缀转义）。
 >
-> **本文件不负责：** 跨度与工具怎么选（→ `large-query-strategy.md`）、错误怎么归因
-> 修复（→ `common-errors.md`）、字段名叫什么（→ `field-reference.md`）。
+> **本文件不负责：** 跨度与工具怎么选（→ `references/shared/large-query-strategy.md`）、错误怎么归因
+> 修复（→ `references/shared/common-errors.md`）、字段名叫什么（→ `references/shared/field-reference.md`）。
 
 ---
 
@@ -68,7 +68,7 @@
 > `--mode readonly` **不会**隐藏写工具：它们仍然出现在工具列表里、仍然可以调用，
 > 只是返回上面那条错误。所以「工具列表里有 `save_bill`」不代表这个部署允许写入。
 
-各错误的根因与修复动作见 `common-errors.md`；本节只负责"长什么样"。
+各错误的根因与修复动作见 `references/shared/common-errors.md`；本节只负责"长什么样"。
 
 ---
 
@@ -88,7 +88,7 @@
 > 🔴 **纯表头过滤时用 `row_count == estimated_rows` 判完整性必然"失败"**，因为导出
 > 值本来就更大。按上表选判据，不要套错。
 >
-> 反例记录（`account-facts.md` #1）：2026-06 全客户口径下五片 `count_bill` 之和
+> 反例记录（`references/shared/account-facts.md` #1）：2026-06 全客户口径下五片 `count_bill` 之和
 > 20,254 = 文件去重 `FBillNo` 数，而明细导出 59,887 行（约 2.96 行/单）。
 
 ### 3.2 其余必须一起看的完整性信号
@@ -106,15 +106,15 @@
 无排序的 OFFSET 翻页可能**同时**产生重复行与漏行——行数对得上、去重前后差为 0，
 数量合计仍可能偏离基线。这类错误的唯一可靠判据是**与定案基线对账**：
 
-- 汇总结果必须能与 `account-facts.md` 里的基线逐项核对（行数 / 单数 / 数量 /
+- 汇总结果必须能与 `references/shared/account-facts.md` 里的基线逐项核对（行数 / 单数 / 数量 /
   金额 / SKU 数）；
 - 对不上时先按"ERP 侧回改"解释，再怀疑过滤条件，**最后**才怀疑翻页错位；
-- 详见 `large-query-strategy.md` §四。
+- 详见 `references/shared/large-query-strategy.md` §四。
 
 ### 3.4 🔴 汇总后的金额核对（交付前最后一道闸门，不可跳过）
 
 > **本节是「汇总金额算得对不对」的唯一定义处。** `SKILL.md` Verification、
-> `sales-business-rules.md` §2.2.6、`delivery-rules.md`、各 workflow 提到金额核对时
+> `references/rules/sales-business-rules.md` §2.2.6、`references/shared/delivery-rules.md`、各 workflow 提到金额核对时
 > 都是引用本节。
 
 行数对得上，**不代表金额对得上**。OFFSET 翻页无排序，可能同时重复与漏行；
@@ -153,7 +153,7 @@ assert abs(s_all - (s_net + s_tax)) <= TOL * max(1, len(rows)), "汇总恒等式
    用导出文件）；
 3. 再确认没有把表头级字段逐行累加（表头字段每行重复，累加会按行数倍算）；
 4. 仍不成立 → 该单据可能**没有三金额结构**（收款单/付款单，见
-   `field-reference.md` §13.3），此时只报总额并说明不适用校验。
+   `references/shared/field-reference.md` §13.3），此时只报总额并说明不适用校验。
 
 **校验结果要写进结果的「执行情况」一行**，例如：
 `金额核对：单行 12,480/12,480 通过，汇总 40,750,000.00 = 36,061,946.90 + 4,688,053.10 ✅`。

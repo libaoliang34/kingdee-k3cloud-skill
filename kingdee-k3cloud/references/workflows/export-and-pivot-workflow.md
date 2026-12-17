@@ -3,9 +3,9 @@
 > **本文件负责：** 「把销售订单导成文件 + 做透视汇总 + 要 Excel 时怎么转」这一套
 > 确定性配方：选哪个落盘工具、csv 还是 ndjson、29 列表头怎么改、透视版式怎么排。
 >
-> **本文件不负责：** 跨度选型与完整性校验（→ `large-query-strategy.md`、
-> `mcp-result-contract.md`）、29 列的字段名定义（→ `field-reference.md`）、
-> 文件交付与 `MEDIA:`（→ `delivery-rules.md`）。
+> **本文件不负责：** 跨度选型与完整性校验（→ `references/shared/large-query-strategy.md`、
+> `references/shared/mcp-result-contract.md`）、29 列的字段名定义（→ `references/shared/field-reference.md`）、
+> 文件交付与 `MEDIA:`（→ `references/shared/delivery-rules.md`）。
 
 用户经常一口气提三件事：把一段时间的销售订单按默认 29 列导成文件，然后像 Excel
 数据透视图那样按 存货类别 × 销售部门 汇总 数量。本文是确定性配方：用哪个工具落盘、
@@ -29,10 +29,10 @@
 
 ## Step 1 — 导出 29 列网格
 
-- `field_keys`：用 [`references/field-reference.md`](field-reference.md)
+- `field_keys`：用 [`references/shared/field-reference.md`](`references/shared/field-reference.md`)
   §「销售订单默认 29 列网格」里那串可直接粘贴的 29 列，**原样使用**。不要"为了效率"裁剪：
   用户口径是"问销售订单且未指定字段时返回这一整套网格"。
-- 工具选择（与 `large-query-strategy.md` 一致，本文件只看交付需求）：
+- 工具选择（与 `references/shared/large-query-strategy.md` 一致，本文件只看交付需求）：
   - **要 csv 交付 → `query_bill_to_file(format="csv")`**。这是它最主要的正当用途：
     导原始明细给用户看，不聚合。跨度一个月、一个季度还是一整年都是**一次调用，
     不按时间拆片**。
@@ -53,7 +53,7 @@
 ## Step 2 — 把表头重命名成用户口径
 
 CSV 表头是 `FBillTypeID.FName,FBillNo,...` —— 对 API 正确，对人不可读。把第 1 行改写成
-29 个中文列名，顺序保持不变（即 `field-reference.md` 映射表的"用户口径"列顺序）。
+29 个中文列名，顺序保持不变（即 `references/shared/field-reference.md` 映射表的"用户口径"列顺序）。
 交付物里**不要**留下原始字段名当表头。
 
 ## Step 3 — 透视：行=存货类别, 列=销售部门, 值=求和:数量
@@ -64,7 +64,7 @@ CSV 表头是 `FBillTypeID.FName,FBillNo,...` —— 对 API 正确，对人不�
 - **按表体行求和，不做单据去重。** `FQty` 和存货类别都是表体字段
   （`FSaleOrderEntry`）：一行 = 一个明细行。按 `FBillNo` 去重的规则**仅适用于表头
   金额字段**（`FBill*` 前缀），绝不能套到 数量 上。行级金额字段（`FAllAmount_LC` /
-  `FAmount_LC` / `FTaxAmount_LC`）也是直接求和，见 `field-reference.md` §十三。
+  `FAmount_LC` / `FTaxAmount_LC`）也是直接求和，见 `references/shared/field-reference.md` §十三。
 - **分组键：** 存货类别 = `FMaterialId.FCategoryID`（本身已返回分类显示名），
   销售部门 = `FSaleDeptId.FName`。部门为空是数据的一部分：像 Excel 那样保留成
   `(空白)` 分组，不要把这些行丢掉。

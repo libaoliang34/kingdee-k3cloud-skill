@@ -3,9 +3,9 @@
 > **本文件负责：** 各表单有哪些字段可用、哪些会 500、字段级命名陷阱（引用后缀、
 > 辅助资料、弹性字段、行级/表头级、跨表单差异）。
 >
-> **本文件不负责：** 业务口径（→ `sales-business-rules.md`）、查询与导出策略
-> （→ `large-query-strategy.md`）、错误归因（→ `common-errors.md`）、
-> `FilterString` 两种形式（→ `filter-string-forms.md`）。
+> **本文件不负责：** 业务口径（→ `references/rules/sales-business-rules.md`）、查询与导出策略
+> （→ `references/shared/large-query-strategy.md`）、错误归因（→ `references/shared/common-errors.md`）、
+> `FilterString` 两种形式（→ `references/shared/filter-string-forms.md`）。
 
 ## 🔴 先读这条：本文件不是"本实例已验证"
 
@@ -22,24 +22,13 @@
 **判定一个字段能不能用，只有两条路：**
 
 1. 本次 `query_metadata(form_id)` 返回的 `Key` 里有它；
-2. **本部署的** `account-facts.md` 里有记录（那才是"本实例已验证"）。
+2. **本部署的** `references/shared/account-facts.md` 里有记录（那才是"本实例已验证"）。
 
 凡是 `F_JR_*` / `F_TRPN_*` 前缀、`FF100001` 这类弹性子字段、以及 29 列网格里第
 6/9/12/13/29 列的自定义字段，都当成"必须先用 `query_metadata` 验一遍"的信号。
 
-每套部署的实测结论请写到**自己的** `account-facts.md`（已在
+每套部署的实测结论请写到**自己的** `references/shared/account-facts.md`（已在
 `.gitignore`），不要把私有部署细节提交进本仓库。
-
-|---|---|
-> | 一、二、三（SAL_SaleOrder 表头/表体、SAL_OUTSTOCK） | 作者部署（2026-11 实测） | 标准字段可直接用；自定义字段先验 |
-> | 四、五（STK_InStock、PUR_PurchaseOrder） | 作者部署 | 要，换部署时先 `query_metadata` |
-> | 六、七/八（STK_Inventory、BD_Customer/AR_receiveBill） | 作者部署 | 要，自定义字段先验 |
-> | 九、十（BD_MATERIAL 自定义、BD_Supplier） | 作者早期客户部署（纺织业：纱线/缸号/色号） | 要，弹性字段与自定义前缀几乎必不同 |
->
-> 判断方法：凡是 `F_JR_*` / `F_TRPN_*` 前缀、`FF100001` 这类弹性子字段、以及第
-> 6/9/12/13/29 列的自定义字段，都当成"需先 `query_metadata` 验一遍"的信号。
-> 每套部署的实测结论请写到**自己的** `account-facts.md`（该文件已在
-> `.gitignore`），不要把私有部署细节提交进本仓库。
 
 ---
 
@@ -197,7 +186,7 @@
 
 ⚠️ 第 6、9、12、13、29 列是**该公司部署的自定义字段**（前缀 `F_BGP_` / `F_KDF_`），
 其他部署几乎一定不同。换部署时用 `query_metadata("SAL_SaleOrder")` 按前缀发现，
-把映射补到自己的 `account-facts.md`。前 5、7、8、10-27 列是金蝶标准字段，通用。
+把映射补到自己的 `references/shared/account-facts.md`。前 5、7、8、10-27 列是金蝶标准字段，通用。
 
 **直接可用的整串（本作者部署实测跑通）：**
 
@@ -217,7 +206,7 @@ FBillTypeID.FName,FBillNo,FDate,FDocumentStatus,FCustId.FName,F_BGP_OutStatus,FS
 - 枚举值（含"换货订单"对应哪个）必须取 `query_metadata("SAL_SaleOrder")` 的
   `Extends`，**不要猜**。
 - 与 `FBillTypeID`（单据类型）、`F_KDF_XSFS`（销售方式）是**三个不同字段**，
-  不要互相替代。销售口径见 `sales-business-rules.md` §三。
+  不要互相替代。销售口径见 `references/rules/sales-business-rules.md` §三。
 
 **汇总会覆盖网格**：用户要的是 汇总 / 分析 / 排名 / 趋势 / 对比 时，只查计算所需的列，
 在代码里聚合，回答结论与口径，不要把 29 列原样倾倒。
@@ -270,10 +259,10 @@ FBillNo,FMaterialId.F_BGP_TEXT_BCN,FMaterialId.F_BGP_TEXT_BCN2,FMaterialId.F_BGP
 > `BD_MATERIAL` 物理列），能不能用取决于 `FieldKeys` 里是否出现 `FMaterialId.*`，
 > 而且三级分类在裸名路径下要写 `F_BGP_TEXT_BCN_S0H3`、在前缀路径下要写
 > `F_BGP_TEXT_BCN3` —— 两个命名空间不一致，混写必然踩坑。
-> 完整实测与原理见 `filter-string-forms.md` §五。
+> 完整实测与原理见 `references/shared/filter-string-forms.md` §五。
 >
 > ⚠️ 过滤时必须用**字符串形式**的 `FilterString`；数组形式不支持自定义嵌套字段。
-> 见 `filter-string-forms.md`。
+> 见 `references/shared/filter-string-forms.md`。
 >
 > ✅ 已验证单据（2026-12-06）：`SAL_SaleOrder`、`SAL_RETURNNOTICE`、`BGP_ReturnNotice`、
 > `SAL_OUTSTOCK`、`PUR_PurchaseOrder`。
@@ -346,8 +335,8 @@ FBillNo,FMaterialId.F_BGP_TEXT_BCN,FMaterialId.F_BGP_TEXT_BCN2,FMaterialId.F_BGP
 | `FBillAllAmount_LC` / `FBillAmount_LC` / `FBillTaxAmount_LC` | 三金额（表头级，按 `FBillNo` 去重） |
 | `FAllAmount` / `FAmount` / `FEntryTaxAmount` | 同上的原币版本 |
 
-> 入库单的金额字段与销售订单**完全同名**，可直接套 `sales-business-rules.md` §2.2。
-> 恒等式实测 400/400 通过（`field-reference.md` §13.4）。
+> 入库单的金额字段与销售订单**完全同名**，可直接套 `references/rules/sales-business-rules.md` §2.2。
+> 恒等式实测 400/400 通过（`references/shared/field-reference.md` §13.4）。
 
 ---
 
@@ -559,7 +548,7 @@ query_metadata(form_id="BD_Customer")
 1. 查询客户列表时带上 `FKHLB,FFWZY` 字段，记录返回的 ID 值
 2. 用 `view_bill(form_id="BD_Customer", number="某客户编号")` 查看完整记录
 3. 从返回的嵌套 JSON 对象中读取 ID 对应的名称
-4. 将映射关系记到**本部署的** `account-facts.md`「ID 映射表」一节，后续复用
+4. 将映射关系记到**本部署的** `references/shared/account-facts.md`「ID 映射表」一节，后续复用
 
 > ⚠️ **不要记在本文件里**：ID 是某个部署的内部编号，换部署就失效。
 > 本文件只记「哪些字段会返回 ID」，不记具体映射。
@@ -569,37 +558,46 @@ query_metadata(form_id="BD_Customer")
 ## 八、收款单 AR_receiveBill
 
 > ⚠️ 以下规则仅适用于 AR_receiveBill（收款单）
+> ⚠️ **本单据的日期/状态键是全大写 `FDATE` / `FDOCUMENTSTATUS`**，不是
+> `FDate` / `FDocumentStatus`。本账套的应收/应付/收付款类单据一律全大写。
 
 ### ✅ 已验证可用字段（表头）
+
+> `_H` = 表头（Header），`FOR` = 原币。两个维度独立，可以叠加出现
+> （`FREALRECAMOUNTFOR_H` = 表头 + 原币）。本表逐字段核过元数据。
 
 | 字段名 | 含义 | 备注 |
 |--------|------|------|
 | `FBillNo` | 单据编号 | 格式如 `SKD00153979` |
-| `FDate` | 业务日期 | 手填日期 |
-| `FDOCUMENTSTATUS` | 单据状态 | Z=暂存, A=创建, B=审核中, C=已审核, D=重新审核 |
+| `FDATE` | 业务日期 | 手填日期，**全大写** |
+| `FDOCUMENTSTATUS` | 单据状态 | Z=暂存, A=创建, B=审核中, C=已审核, **全大写** |
 | `FCONTACTUNIT` | 往来单位 ID | 值为 BD_Customer 的 `Id`（整数），**不是名称** |
 | `FCONTACTUNITTYPE` | 往来单位类型 | `BD_Customer`（枚举值） |
-| `FREALRECAMOUNTFOR` | 实收金额（本位币） | 表头级实收，可用于汇总 |
-| `FREALRECAMOUNT` | 实收金额 | 非本位币版本 |
-| `FRECAMOUNTFOR` | 收款金额（本位币） | 表头级收款总额 |
-| `FRECAMOUNT` | 收款金额 | 非本位币版本 |
-| `FRECEIVEAMOUNTFOR` | 应收金额（本位币） | 表头级 |
-| `FSETTLEORGID.FName` | 结算组织 | 关联 `ORG_Organizations` |
-| `FSALEORGID.FName` | 销售组织 | 关联 `ORG_Organizations` |
-| `FDOCUMENTSTATUS` | 单据状态 | Z/A/B/C/D |
+| `FRECAMOUNT` | **收款金额（本位币，表头）** | 汇总收款总额用这个 |
+| `FRECAMOUNTFOR` | 收款金额（原币，表头） | |
+| `FREALRECAMOUNT_H` | **实收金额（本位币，表头）** | `_H` 是表头标记，不是原币 |
+| `FREALRECAMOUNTFOR` | 实收金额（原币，表头） | |
+| `FRECEIVEAMOUNT_H` | 应收金额（本位币，表头） | |
+| `FRECEIVEAMOUNTFOR_H` | 应收金额（原币，表头） | |
+| `FSETTLEORGID` | 结算组织 | 关联 `ORG_Organizations`，过滤用 `.FName` |
+| `FSALEORGID` | 销售组织 | 关联 `ORG_Organizations`，过滤用 `.FName` |
 
 ### ✅ 已验证可用字段（表体明细 RECEIVEBILLENTRY）
 
+> 表体字段**不带** `FEntry.` 前缀，和表头字段一样写裸名。
+
 | 字段名 | 含义 | 备注 |
 |--------|------|------|
-| `FEntry.FREALRECAMOUNTFOR` | 表体实收金额（本位币） | 按明细行展开 |
-| `FEntry.SETTLERECAMOUNTFOR` | 结算金额 | 表体 |
-| `FEntry.RECTOTALAMOUNTFOR` | 表体应收金额 | 表体 |
-| `FEntry.WRITTENOFFAMOUNTFOR` | 已核销金额 | 表体 |
-| `FEntry.SETTLETYPEID.FName` | 结算方式 | 如"电汇" |
-| `FEntry.COMMENT` | 备注 | 如"2026.6月货款" |
-| `FEntry.OPPOSITEBANKNAME` | 对方开户行 | 客户账号对应的银行 |
-| `FEntry.OPPOSITECCOUNTNAME` | 对方户名 | 客户名称 |
+| `FREALRECAMOUNT_D` | 表体实收金额（本位币） | `_D` = 明细 |
+| `FREALRECAMOUNTFOR_D` | 表体实收金额（原币） | |
+| `FRECTOTALAMOUNT` | **表体应收金额（本位币）** | 不是收款总额，别拿它汇总 |
+| `FRECTOTALAMOUNTFOR` | 表体应收金额（原币） | |
+| `FSETTLERECAMOUNT` / `FSETTLERECAMOUNTFOR` | 折后金额（本位币 / 原币） | |
+| `FWRITTENOFFAMOUNT_D` | 已核销金额（本位币） | |
+| `FSETTLETYPEID` | 结算方式 | 如"电汇" |
+| `FCOMMENT` | 备注 | 如"2026.6月货款" |
+| `FOPPOSITEBANKNAME` | 对方开户行 | 客户账号对应的银行 |
+| `FOPPOSITECCOUNTNAME` | 对方户名 | 客户名称 |
 
 ### ❌ 禁用字段（触发 500 或 SQL 错误）
 
@@ -608,8 +606,10 @@ query_metadata(form_id="BD_Customer")
 | `CONTACTUNIT_Id` | **无效列名**，SQL 报"列名无效"，不可用于过滤 |
 | `FCONTACTUNIT.FName` | 往来单位是整数 ID，不是关联名称字段，不能拼 `.FName` |
 | `SETTLEORGID_Id` | 不存在，组织过滤用 `FSETTLEORGID.FName = '名称'` |
-| `FREALRECAMOUNTFOR_H` | 不存在，实收金额用 `FREALRECAMOUNTFOR` |
-| `DOCUMENTSTATUS` | 大写不存在，必须用 `FDOCUMENTSTATUS` |
+| `FDate` | 本单据是全大写 `FDATE`，驼峰写法报字段不存在 |
+| `FDocumentStatus` | 本单据是全大写 `FDOCUMENTSTATUS` |
+| `DOCUMENTSTATUS` | 缺 `F` 前缀，不存在 |
+| `FRECTOTALAMOUNTFOR`（当表头用） | 是**表体**字段；表头总额用 `FRECAMOUNT` |
 
 ### ⚠️ FCONTACTUNIT 字段陷阱
 
@@ -621,7 +621,7 @@ query_metadata(form_id="BD_Customer")
 filter_string="FCONTACTUNIT = 276495"
 
 # 或用名称 + 组织过滤（先查数据，再在代码中匹配）
-filter_string="FSettleOrgId.FName = '爱博诺德（北京）医疗科技股份有限公司'"
+filter_string="FSETTLEORGID.FName = '爱博诺德（北京）医疗科技股份有限公司'"
 ```
 
 **错误用法：**
@@ -634,7 +634,12 @@ filter_string="FCONTACTUNIT.FName = '...'"                       # 不能拼 .FN
 
 ### ⚠️ 实收金额求和规则
 
-`FREALRECAMOUNTFOR` 在表头层面已经去重，**直接对 `FREALRECAMOUNTFOR` 求和即可**（不同于 `SAL_SaleOrder` 的 `FAllAmount` 是行级字段）。同一收款单即使有多个明细行，表头的 `FREALRECAMOUNTFOR` 只出现一次。
+表头字段（`FREALRECAMOUNT_H` / `FREALRECAMOUNTFOR`）在同一张单的所有明细行上
+**重复同一个值**，所以是**表头级**：按 `FBillNo` 去重再求和，或直接取每个单号的
+首行值。**不要逐行累加** —— 那会按明细行数倍算。
+
+反过来，表体字段 `FREALRECAMOUNT_D` / `FREALRECAMOUNTFOR_D` 是**行级**，可直接求和；
+两者在数学上相等（`FREALRECAMOUNT_H = Σ FREALRECAMOUNT_D`）。
 
 ---
 
@@ -825,12 +830,12 @@ filter_string="FCONTACTUNIT.FName = '...'"                       # 不能拼 .FN
 ## 十一、跨表单通用陷阱（字段级）
 
 > 这一节收的是「不管查哪张单据都会踩」的字段层陷阱。业务口径（用哪个金额、换货
-> 怎么排除）在 `sales-business-rules.md`；查询流程（怎么取数、怎么翻页）在
-> `large-query-strategy.md`。
+> 怎么排除）在 `references/rules/sales-business-rules.md`；查询流程（怎么取数、怎么翻页）在
+> `references/shared/large-query-strategy.md`。
 
 | 现象 | 真相 | 正确做法 |
 |---|---|---|
-| `元数据中标识为X的字段不存在`（500） | 字段名拼错/大小写错/该表单无此键 | 回来本文件核对；不要凭直觉拼 `F*OrgId` 这类名字（见 `sales-business-rules.md` §八） |
+| `元数据中标识为X的字段不存在`（500） | 字段名拼错/大小写错/该表单无此键 | 回来本文件核对；不要凭直觉拼 `F*OrgId` 这类名字（见 `references/rules/sales-business-rules.md` §八） |
 | 元数据里有、查询报「字段不存在」 | 元数据声明不等于物理表有（`FIMAGE` 类系统列、部分 `<PREFIX>_*` 文本列） | 先用 `top_count=5` 探针筛掉会 500 的键，再放大查询；别信元数据的完整性 |
 | 辅助资料（`BOS_ASSISTANTDATA_SELECT`，type 231） | 显示名在 `.FDataValue`，不是 `.FName` | `F_BGP_ASSISTANT.FDataValue`、`F_KDF_XSFS.FDataValue`；写 `.FName` 报「引用字段FName不存在」。判据是字段 ElementType / `LookUpObject`，不是后缀猜 |
 | 普通引用（type 127） | 用 `.FName` / `.FNumber` | `FCustId`、`FSalerId`、`FMaterialId`、`FUnitID` |
@@ -841,7 +846,7 @@ filter_string="FCONTACTUNIT.FName = '...'"                       # 不能拼 .FN
 | 可用量 | `FAvailableQty` / `FAuxQty` 不存在；`FAVBQty` 在部分部署返回 0 | 当作**未验证**，先与 K3Cloud 界面对一条；在手库存用 `FQty` / `FBaseQty` |
 | `STK_Inventory` 无 `FNumber` | 物料编码是 `FMaterialId.FNumber` | 数量列 `FQty`（主单位）/ `FBaseQty`（基本单位），按用户口径选，别假设相等 |
 | 跨表单抄客户字段 | `SAL_SaleOrder` 用 `FCustId.FName`；`SAL_OUTSTOCK` / `SAL_DELIVERYNOTICE` 用 `FCustomerID.FName` | 换表单必须重新 `query_metadata` 确认，绝不搬字段名 |
-| 按物料 ID 区间过滤 | 物料 ID 跨产品线交错 | 改用名称/规格前缀（`FSpecification like 'PREFIX%'`、`FNumber like '4.001%'`），见 `material-code-segments.md` |
+| 按物料 ID 区间过滤 | 物料 ID 跨产品线交错 | 改用名称/规格前缀（`FSpecification like 'PREFIX%'`、`FNumber like '4.001%'`），见 `references/workflows/material-code-segments.md` |
 
 ---
 
@@ -865,7 +870,7 @@ filter_string="FCONTACTUNIT.FName = '...'"                       # 不能拼 .FN
 ## 十三、跨单据金额字段矩阵（价税合计 / 不含税 / 税额）
 
 > **本节是这 6 个金额字段「在哪张单据上叫什么、是行级还是表头级」的唯一定义处。**
-> `sales-business-rules.md` §2.2 规定「统计哪几种金额」，本节规定「每种金额怎么取」。
+> `references/rules/sales-business-rules.md` §2.2 规定「统计哪几种金额」，本节规定「每种金额怎么取」。
 > 两张退货通知单与销售订单的金额字段**完全同名**，不需要单独记一套。
 
 ### 13.1 8 张单据共用一套命名（销售 + 采购 + 仓储）
@@ -919,14 +924,27 @@ filter_string="FCONTACTUNIT.FName = '...'"                       # 不能拼 .FN
 字样的字段，但**不含税与税额恒为 0**（本账套实测：收款单 400/400 行两者均为 0，
 付款单税额非零行数 0/400）。
 
-| 单据 | 实际金额字段 | 含义 |
-|---|---|---|
-| `AR_receiveBill` | `FRECTOTALAMOUNTFOR` / `FRECTOTALAMOUNT` | 收款总额（原币 / 本位币） |
-| `AP_PAYBILL` | `FPAYTOTALAMOUNTFOR` / `FPAYTOTALAMOUNT` | 付款总额（原币 / 本位币） |
+**这两个表的金额字段横跨表头 / 表体两层，且两层用同一批名字，不要混：**
 
-**规则**：查这两张单据时只报**总额（本位币）**，并**明确说明"本单据无税额拆分，不适用
-`价税合计 = 不含税 + 税额` 校验"**。不要为了凑三列而输出两列恒为 0 的字段——那会让
-用户以为真的没税。
+| 单据 | 表头级（本位币 / 原币） | 表体级（本位币 / 原币） |
+|---|---|---|
+| `AR_receiveBill` 收款金额 | **`FRECAMOUNT`** / `FRECAMOUNTFOR` | `FRECAMOUNT_E` / `FRECAMOUNTFOR_E` |
+| `AR_receiveBill` 实收金额 | `FREALRECAMOUNT_H` / `FREALRECAMOUNTFOR` | `FREALRECAMOUNT_D` / `FREALRECAMOUNTFOR_D` |
+| `AR_receiveBill` 应收金额 | `FRECEIVEAMOUNT_H` / `FRECEIVEAMOUNTFOR_H` | **`FRECTOTALAMOUNT` / `FRECTOTALAMOUNTFOR`** |
+| `AP_PAYBILL` 付款金额 | **`FPAYAMOUNT`** / `FPAYAMOUNTFOR` | `FPAYAMOUNT_E` / `FPAYAMOUNTFOR_E` |
+| `AP_PAYBILL` 实付金额 | `FREALPAYAMOUNT_H` / `FREALPAYAMOUNTFOR_H` | `FREALPAYAMOUNT_D` / `FREALPAYAMOUNTFOR_D` |
+| `AP_PAYBILL` 应付金额 | `FPAYTOTALAMOUNT_H` / `FPAYTOTALAMOUNTFOR_H` | **`FPAYTOTALAMOUNT` / `FPAYTOTALAMOUNTFOR`** |
+
+> 🔴 **`FRECTOTALAMOUNT` / `FRECTOTALAMOUNTFOR` 是表体的「应收金额」，不是收款总额。**
+> 收款总额表头是 `FRECAMOUNT`（本位币）/ `FRECAMOUNTFOR`（原币）。
+> 🔴 **`FPAYTOTALAMOUNT` / `FPAYTOTALAMOUNTFOR` 是表体字段**；表头应付金额带 `_H`。
+> 🔴 **`_H` = 表头（Header），不是原币。** `FREALRECAMOUNT_H` 是本位币，
+> `FREALRECAMOUNTFOR` 才是原币 —— 两个维度是独立的，`_H` 和 `FOR` 可以同时出现
+> （`FPAYTOTALAMOUNTFOR_H` = 表头 + 原币）。
+
+**规则**：查这两张单据时只报**总额（本位币，表头级）**，并**明确说明"本单据无税额拆分，
+不适用 `价税合计 = 不含税 + 税额` 校验"**。不要为了凑三列而输出两列恒为 0 的字段
+——那会让用户以为真的没税。
 
 > 收款/付款的金额来源是应收/应付单，要税拆分就去查 `AR_receivable`（见 13.2）。
 
@@ -966,5 +984,5 @@ filter_string="FCONTACTUNIT.FName = '...'"                       # 不能拼 .FN
 3. 没有 _LC 后缀 → 大概率是应收/应付类，按 13.2 的 For/无后缀 方向重判
 4. 取同一 FBillNo 的两行，验证行级/表头级（13.1 的方法）
 5. 跑一次 13.4 的恒等式；若「不含税+税额」恒为 0，说明该单据属 13.3 类型，只报总额
-6. 把结论写进 account-facts.md
+6. 把结论写进 `references/shared/account-facts.md`
 ```

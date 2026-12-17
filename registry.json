@@ -1,10 +1,10 @@
 {
   "name": "kingdee-k3cloud",
   "displayName": "金蝶云星空 ERP Skill",
-  "description": "Hermes Agent-oriented skill for Kingdee K3Cloud ERP: query templates, verified field names, daily-report workflows, CSV/Excel export and pivot analysis.",
+  "description": "Hermes Agent-oriented skill for Kingdee K3Cloud ERP: query templates, verified field names, an account object dictionary (form_id / table / date-status keys), daily-report workflows, CSV/Excel export and pivot analysis.",
   "repo": "adamzhang1987/kingdee-k3cloud-skill",
   "path": "kingdee-k3cloud",
-  "version": "1.8.0",
+  "version": "1.20.0",
   "category": "productivity",
   "tags": [
     "erp",

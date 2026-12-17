@@ -9,8 +9,9 @@
 A Skill for Kingdee K3Cloud ERP, for any Skill-capable AI agent (**Hermes Agent** first, plus Claude Code, Openclaw, etc.). Injects the "which form, which field, how to query efficiently" know-how directly into the agent, cutting down on field-guessing 500 errors and trial-and-error round trips.
 
 **Core value:**
-- **Fewer failed calls**: ships with verified field names per module (`references/verified-fields.md`), avoiding K3Cloud 500 errors from guessed field names
-- **Encodes your own customizations**: every K3Cloud deployment has different custom fields (`F_` prefix) and business processes — `references/customization-guide.md` teaches the agent to discover your actual field structure via `query_metadata` and turn it into reusable knowledge, instead of hardcoding one company's fields
+- **Fewer failed calls**: ships with verified field names and field-level traps (`references/shared/field-reference.md`), avoiding K3Cloud 500 errors from guessed field names
+- **Object dictionary**: `references/objects/` is generated from your account's metadata export and lists every object with its `form_id` candidate plus its date/status key spelling — K3Cloud mixes `FDate` and `FDATE` in the same account, and guessing wrong is a 500
+- **Encodes your own customizations**: every K3Cloud deployment has different custom fields (`F_` prefix) and business processes — `references/shared/object-model.md` teaches the agent to discover your actual field structure via `query_metadata` and turn it into reusable knowledge, instead of hardcoding one company's fields
 - **Ready-made workflows**: optimal query paths for daily reports, customer lookups, sales/inventory analysis, order tracking, and more are already built in
 
 > **Using a plain MCP client (Claude Desktop, Cursor, Cline, Cherry Studio, etc. without Skill support)?** Configuring [kingdee-k3cloud-mcp](https://github.com/adamzhang1987/kingdee-k3cloud-mcp) directly gives you all 15 tools — this Skill is an optional enhancement, not a prerequisite. Without it, the agent just has to feel its way through field names by trial and error.
@@ -60,9 +61,9 @@ After restarting Hermes the skill shows up in the skill index, `skills_list`,
 > A same-named skill under `~/.hermes/skills/` **shadows** this one — remove the local
 > copy first.
 
-Deployment-specific facts (company name, customers, export directory) belong in
-`references/deployment-notes.md`; start from `references/deployment-notes.example.md`.
-That file is gitignored and never committed.
+Deployment-specific facts (company name, customers, verified form IDs, export
+directory) belong in `references/shared/account-facts.md`. That file is gitignored and
+never shipped in the `.skill` bundle; when it is absent the skill runs normally.
 
 ### Option 2: Manual install into the profile skills directory
 
@@ -94,35 +95,60 @@ No extra configuration needed — the Skill triggers automatically based on the 
 
 ## Directory Structure
 
+References are split into four layers by **responsibility** — one file answers one
+class of question:
+
 ```
 kingdee-k3cloud/
-├── SKILL.md                                  # Main file: core principles, form quick-ref, field rules
+├── SKILL.md                       # Entry: routing table + hard rules + costliest traps
+├── scripts/
+│   └── read_mcp_result.py         # Unpack spilled result files
 └── references/
-    ├── verified-fields.md                    # Verified fields reference (usable/forbidden per module)
-    ├── daily-report-workflow.md               # Daily business report workflow (5-step optimal path)
-    ├── customer-query-guide.md                # Customer query guide (templates, ID mapping, birthday queries)
-    ├── common-errors.md                      # Common errors and solutions
-    ├── sales-analysis-workflow.md            # Sales analysis workflow
-    ├── inventory-analysis-workflow.md        # Inventory analysis workflow
-    ├── order-tracking-workflow.md            # Order tracking workflow
-    ├── periodic-report-workflow.md           # Periodic report workflow
-    ├── export-and-pivot-workflow.md          # CSV/Excel export + pivot analysis
-    ├── write-operations.md                   # Write operations (save/submit/audit/unaudit/delete/push)
-    ├── gl-voucher-guide.md                   # GL_VOUCHER fields and entry queries
-    ├── cross-form-material-lookup.md         # Cross-form material attribute lookup
-    ├── fnum-segment-mapping.md               # Material-code prefix → business line (one deployment)
-    ├── org-structure.md                      # Company short name → K3Cloud org full name
-    ├── customization-guide.md               # Customization and extension guide
-    └── deployment-notes.example.md           # Private deployment notes template (never commit the real one)
+    ├── rules/                     # Business rules — the single source of truth
+    │   ├── sales-business-rules.md    # Default status / field choice / net sales / categories
+    │   └── org-structure.md           # Company short name → K3Cloud org name / ownership
+    ├── shared/                    # Methods and contracts shared by every task
+    │   ├── object-model.md            # Metadata layers / where form_id comes from / key casing
+    │   ├── field-reference.md         # Field availability, forbidden keys, naming traps
+    │   ├── clarification-rules.md     # Ask before guessing
+    │   ├── delivery-rules.md          # Result blocks / file delivery
+    │   ├── large-query-strategy.md    # Span → tool → integrity checks
+    │   ├── mcp-result-contract.md     # Response shapes / money-verification gate
+    │   ├── filter-string-forms.md     # The two filter_string forms
+    │   ├── common-errors.md           # Error text → cause → next step
+    │   └── account-facts.md           # This account's verified facts (private, not shipped)
+    ├── workflows/                 # One file per task
+    │   ├── daily-report-workflow.md
+    │   ├── sales-analysis-workflow.md
+    │   ├── periodic-report-workflow.md
+    │   ├── inventory-analysis-workflow.md
+    │   ├── order-tracking-workflow.md
+    │   ├── export-and-pivot-workflow.md
+    │   ├── reconciliation-workflow.md
+    │   ├── customer-query-guide.md
+    │   ├── gl-voucher-guide.md
+    │   ├── write-operations.md
+    │   ├── report-example.md
+    │   ├── material-attribute-join.md
+    │   └── material-code-segments.md
+    └── objects/                   # This account's object dictionary (private, generated)
+        ├── README.md                  # How to use / regenerate
+        ├── production-mgmt.md …       # One file per ERP second-level module
+        └── …
 ```
+
+`objects/` is generated by `scripts/build_object_dictionary.py` from the ERP metadata
+export. It contains this account's real table names, so it is **never committed and
+never packaged**; when absent the agent falls back to `query_metadata`.
 
 ## Covered Scenarios
 
-- **ERP data queries**: sales orders, purchase orders, inventory, materials, customers, suppliers
+- **ERP data queries**: sales orders, purchase orders, inventory, materials, customers, suppliers, AR/AP, receipts/payments, expense claims, production orders, fixed assets
 - **Daily business report generation**: standard 5-step query process, optimal token path
 - **Customer information management**: customer queries, birthday filtering, category/representative mapping
 - **Bill operations**: create, submit, audit, unaudit, push-down
-- **Error troubleshooting**: field name validation, 500 error handling, data volume control
+- **Error troubleshooting**: field name validation, `form_id` lookup, date/status key casing, 500 handling, data volume control
+- **Object discovery**: given only a Chinese form name, look up its `form_id` candidate and table
 
 ## Design Philosophy
 
@@ -131,10 +157,14 @@ Uses **Progressive Disclosure** layered design:
 | Level | Content | Load timing |
 |-------|---------|-------------|
 | Level 1 | Skill name + description | Always in context |
-| Level 2 | SKILL.md (~140 lines) | Loaded when skill is triggered |
-| Level 3 | references/ detailed docs | Loaded on demand |
+| Level 2 | SKILL.md (routing + hard rules + costliest traps) | Loaded when skill is triggered |
+| Level 3 | `references/rules` / `shared` / `workflows` / `objects` | Loaded on demand, one file at a time |
 
-The main file stays concise (<300 lines). Detailed field validation tables, query templates, and error handling guides live in `references/` and are loaded on demand.
+The four layers follow one rule: **one file, one class of question.** Whether a field is
+*usable* lives in `shared/field-reference.md`; whether it is *the right one to use* lives
+in `rules/`; what it is *called on this form in this account* lives in `objects/`. No
+criterion is written twice, and `make refs` verifies every citation resolves to a real
+file.
 
 ## Contributors
 

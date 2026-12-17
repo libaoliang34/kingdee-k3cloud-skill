@@ -3,8 +3,8 @@
 > **本文件负责：** 按 `FMaterialId.FNumber` 前缀把物料归到产品线；以及与「组织归口」
 > 这套板块口径的区别。
 >
-> **本文件不负责：** 组织/主体的板块归口（→ `org-structure.md` §五）、四级分类体系
-> （→ `sales-business-rules.md` §六）、物料字段是否存在（→ `field-reference.md`）。
+> **本文件不负责：** 组织/主体的板块归口（→ `references/rules/org-structure.md` §五）、四级分类体系
+> （→ `references/rules/sales-business-rules.md` §六）、物料字段是否存在（→ `references/shared/field-reference.md`）。
 >
 > ⚠️ **本文件是单个账套的实测结论，不是通用规则。**
 > 适用部署：爱博诺德（北京）医用材料 K3Cloud 实例。
@@ -18,7 +18,7 @@
 
 | 口径 | 依据 | 去哪查 | 适用问题 |
 |---|---|---|---|
-| **组织归口** | 实体组织编码（`FSaleOrgId.FNumber` 的 `10.x`） | `org-structure.md` §五 | "这个主体属于哪个板块"、"该查哪些组织" |
+| **组织归口** | 实体组织编码（`FSaleOrgId.FNumber` 的 `10.x`） | `references/rules/org-structure.md` §五 | "这个主体属于哪个板块"、"该查哪些组织" |
 | **产品线** | 物料编码前缀（`FMaterialId.FNumber` 的 `4.0xx`） | 本文件 | "各类产品收入占比"、"按产品线拆分" |
 
 两者**不通用**：组织口径回答"谁卖的"，产品线口径回答"卖的什么"。

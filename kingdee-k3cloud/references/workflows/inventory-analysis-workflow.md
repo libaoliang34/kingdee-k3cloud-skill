@@ -4,8 +4,8 @@
 
 > **本文件负责：** 库存类问题的查询组合（总览/预警/呆滞/单物料）与口径说明。
 >
-> **本文件不负责：** 字段是否可用（→ `field-reference.md` §六）、销售口径
-> （→ `sales-business-rules.md`）。
+> **本文件不负责：** 字段是否可用（→ `references/shared/field-reference.md` §六）、销售口径
+> （→ `references/rules/sales-business-rules.md`）。
 >
 > ⚠️ STK_Inventory 不支持嵌套引用字段（如 `FMaterialId.FMaterialGroup.FName` 会报错），物料分组需通过 BD_MATERIAL 单独查询。
 
@@ -67,7 +67,7 @@ query_bill_to_file(
 )
 ```
 
-**行数上千时的其它选择**（见 `large-query-strategy.md`）：
+**行数上千时的其它选择**（见 `references/shared/large-query-strategy.md`）：
 
 - 只看"有哪些物料"而不看明细 → 先 `count_bill` 报数，再向用户确认是否要导出；
 - 要完整清单 → `query_bill_to_file`（明细列表，不聚合，正合其用途）；

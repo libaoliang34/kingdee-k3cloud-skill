@@ -3,7 +3,7 @@
 > **本文件负责：** 7 个写工具的入参形状、前置检查、部分成功的处置、写入后回查。
 >
 > **本文件不负责：** 每张单据的必填字段（→ `query_metadata` + `view_bill` 现场确认）、
-> 错误的根因（→ `common-errors.md`）、结果块怎么写（→ `delivery-rules.md`）。
+> 错误的根因（→ `references/shared/common-errors.md`）、结果块怎么写（→ `references/shared/delivery-rules.md`）。
 
 7 个写工具是同一套骨架：**先 `query_metadata` 确认字段 → 写入 → 读响应判断成败**。
 本文只写这个骨架和每个工具的入参形状；**具体某张单据的必填字段必须用
@@ -108,7 +108,7 @@ audit_bill(form_id="SAL_SaleOrder", ids="100001,100002")
 ```
 
 **不要假设批量操作是原子的。** `Errors[]` 的元素形状是实测过的
-（`{"FieldName", "Message", "DIndex"}`，见 `common-errors.md`），但"`IsSuccess: false`
+（`{"FieldName", "Message", "DIndex"}`，见 `references/shared/common-errors.md`），但"`IsSuccess: false`
 时到底哪几张成功、哪几张失败"没有统一的保证。两种可能都存在：
 
 - 部分成功：已经成功的单据**真的落库了**；

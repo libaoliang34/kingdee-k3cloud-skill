@@ -9,8 +9,9 @@
 面向支持 Skill 机制的 AI Agent（**Hermes Agent**，以及 Claude Code、Openclaw 等）的金蝶云星空 ERP Skill，把「哪个表单用哪个字段、怎么查最省 token」这类踩坑经验直接注入 Agent，大幅减少字段猜测导致的 500 错误和试错往返。
 
 **核心价值：**
-- **减少试错**：内置各模块已验证字段名（`references/verified-fields.md`），避免因猜字段名触发金蝶 500 错误
-- **封装你自己的二开知识**：每家金蝶部署都有不同的自定义字段（`F_` 前缀）和业务流程——`references/customization-guide.md` 教 Agent 用 `query_metadata` 自动发现你的实际字段结构，并沉淀成可复用的知识，而不是写死某一家公司的字段
+- **减少试错**：内置各模块已验证字段名与字段级陷阱（`references/shared/field-reference.md`），避免因猜字段名触发金蝶 500 错误
+- **对象字典**：从账套元数据导出生成的 `references/objects/`，逐对象给出 `form_id` 候选与日期/状态键拼法——金蝶的 `FDate` 与 `FDATE` 在同一账套里并存，猜错就是 500
+- **封装你自己的二开知识**：每家金蝶部署都有不同的自定义字段（`F_` 前缀）和业务流程——`references/shared/object-model.md` 教 Agent 用 `query_metadata` 发现你的实际字段结构，并沉淀成可复用的知识，而不是写死某一家公司的字段
 - **完整工作流**：经营日报、客户查询、销售/库存分析、订单追踪等场景的最优查询路径已预置好
 
 > **只用纯 MCP 客户端（Claude Desktop、Cursor、Cline、Cherry Studio 等不支持 Skill 机制）？** 直接配置 [kingdee-k3cloud-mcp](https://github.com/adamzhang1987/kingdee-k3cloud-mcp) 也能用全部 15 个工具——本 Skill 是可选增强，不是前提条件；但少了它，Agent 需要自己反复试错才能摸清字段名。
@@ -58,9 +59,9 @@ skills:
 > 优先级：`project > local (~/.hermes/skills) > skills.create_dir > external_dirs`。
 > 如果 `~/.hermes/skills/` 下有同名 skill，它会**遮蔽**这里的版本——先删掉本地那份。
 
-部署私有笔记（公司名/客户名/导出目录等）写到
-`references/deployment-notes.md`，模板见 `references/deployment-notes.example.md`。
-该文件已在 `.gitignore` 中，不会被提交。
+部署私有事实（公司名/客户名/表单 ID 验证结果/导出目录等）写到
+`references/shared/account-facts.md`。该文件已在 `.gitignore` 中，也不会进入
+`.skill` 分发包；缺失时 Skill 按正常路径运行，不会报错。
 
 ### 方式二：手动安装到 profile skills 目录
 
@@ -92,37 +93,58 @@ make build     # 生成 kingdee-k3cloud.skill
 
 ## 目录结构
 
+参考文件按**职责**分四层，一个文件只负责一类问题：
+
 ```
 kingdee-k3cloud/
-├── SKILL.md                                  # 主文件：核心原则、表单速查、字段规则、28 列默认网格
+├── SKILL.md                       # 入口：路由表 + 业务硬规则 + 最贵的坑
 ├── scripts/
-│   └── read_mcp_result.py                    # 解包溢出结果文件（大结果落盘后取出 payload）
+│   └── read_mcp_result.py         # 解包溢出结果文件
 └── references/
-    ├── verified-fields.md                    # 已验证字段大全（含销售订单默认 28 列网格）
-    ├── daily-report-workflow.md               # 经营日报标准查询流程（5步最优路径）
-    ├── customer-query-guide.md                # 客户查询专题（模板、ID映射、生日查询）
-    ├── common-errors.md                      # 常见错误及解决方案
-    ├── sales-analysis-workflow.md            # 销售分析工作流
-    ├── export-and-pivot-workflow.md          # 导出 CSV/Excel + 透视图分析工作流
-    ├── write-operations.md                   # 写操作指南（保存/提交/审核/反审核/删除/下推）
-    ├── inventory-analysis-workflow.md        # 库存分析工作流
-    ├── order-tracking-workflow.md            # 订单追踪工作流
-    ├── periodic-report-workflow.md           # 周期性报表工作流
-    ├── org-structure.md                      # 公司简称 → 组织全称对照表
-    ├── gl-voucher-guide.md                   # 凭证 GL_VOUCHER 字段与分录查询
-    ├── cross-form-material-lookup.md         # 跨表单取物料属性（单据→物料档案）
-    ├── fnum-segment-mapping.md               # 物料编码前缀 → 业务板块（单部署示例）
-    ├── customization-guide.md               # 自定义与扩展指南
-    └── deployment-notes.example.md           # 部署私有笔记模板（复制为 deployment-notes.md，不提交）
+    ├── rules/                     # 口径层：业务规则，唯一事实来源
+    │   ├── sales-business-rules.md    # 状态默认值 / 字段选型 / 净销售 / 分类层级
+    │   └── org-structure.md           # 公司简称 → 组织全称 / 持股 / 板块
+    ├── shared/                    # 通用层：跨任务共用的方法与契约
+    │   ├── object-model.md            # 元数据三层结构 / form_id 从哪来 / 键名大小写
+    │   ├── field-reference.md         # 字段可用性、禁用清单、命名陷阱
+    │   ├── clarification-rules.md     # 条件不明先问
+    │   ├── delivery-rules.md          # 结果块 / 文件交付
+    │   ├── large-query-strategy.md    # 跨度 → 工具 → 完整性校验
+    │   ├── mcp-result-contract.md     # 返回值形状 / 金额核对闸门
+    │   ├── filter-string-forms.md     # 过滤条件两种写法
+    │   ├── common-errors.md           # 报错原文 → 根因 → 下一步
+    │   └── account-facts.md           # 本账套事实库（私有，不在分发包内）
+    ├── workflows/                 # 流程层：一个任务一个文件
+    │   ├── daily-report-workflow.md
+    │   ├── sales-analysis-workflow.md
+    │   ├── periodic-report-workflow.md
+    │   ├── inventory-analysis-workflow.md
+    │   ├── order-tracking-workflow.md
+    │   ├── export-and-pivot-workflow.md
+    │   ├── reconciliation-workflow.md
+    │   ├── customer-query-guide.md
+    │   ├── gl-voucher-guide.md
+    │   ├── write-operations.md
+    │   ├── report-example.md
+    │   ├── material-attribute-join.md
+    │   └── material-code-segments.md
+    └── objects/                   # 对象层：本账套对象字典（私有，由脚本生成）
+        ├── README.md                  # 用法与重新生成
+        ├── production-mgmt.md …       # 一个 ERP 二级模块一个文件
+        └── …
 ```
+
+`objects/` 由 `scripts/build_object_dictionary.py` 从 ERP「元数据导出」生成，
+含本账套真实表名，**不进版本库、不进分发包**；缺失时 Agent 直接走 `query_metadata`。
 
 ## 覆盖场景
 
-- **ERP 数据查询**：销售订单、采购订单、库存、物料、客户、供应商
+- **ERP 数据查询**：销售订单、采购订单、库存、物料、客户、供应商、应收应付、收付款、费用报销、生产订单、固定资产
 - **经营日报生成**：标准 5 步查询流程，最优 token 路径
 - **客户信息管理**：客户查询、生日筛选、类别/专员映射
 - **单据操作**：创建、提交、审核、反审核、下推
-- **错误排查**：字段名验证、500 错误处理、数据量控制
+- **错误排查**：字段名验证、`form_id` 查表、日期/状态键大小写、500 错误处理、数据量控制
+- **对象定位**：只知道中文单据名时，从对象字典查到 `form_id` 候选与表名
 
 ## 设计理念
 
@@ -131,10 +153,12 @@ kingdee-k3cloud/
 | 层级 | 内容 | 加载时机 |
 |------|------|---------|
 | Level 1 | Skill name + description | 始终在上下文中 |
-| Level 2 | SKILL.md（约 450 行） | Skill 触发时加载 |
-| Level 3 | references/ 详细文档 | 按需加载 |
+| Level 2 | SKILL.md（路由 + 硬规则 + 最贵的坑） | Skill 触发时加载 |
+| Level 3 | `references/rules` / `shared` / `workflows` / `objects` | 按需加载，一次一个文件 |
 
-主文件保持精简（<300 行），详细的字段验证表、查询模板、错误处理等放在 `references/` 中按需引用。
+四层的分工只有一条判据：**一个文件只负责一类问题**。字段**是否可用**在
+`shared/field-reference.md`，字段**该不该用**在 `rules/`，字段**在哪张单上叫什么**
+在本账套的 `objects/`。同一判据不写两份，写完用 `make refs` 校验所有引用路径可达。
 
 ## 贡献者
 

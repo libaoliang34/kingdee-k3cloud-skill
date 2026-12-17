@@ -5,6 +5,79 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.20.0] - 2026-12-17
+
+### Added — 参考文件按职责分四层，新增账套对象字典
+
+`references/` 原本是 22 个平铺文件，职责有交叉（字段可用性与业务口径都散在里面）。
+本版按「一个文件只负责一类问题」重排为四层：
+
+| 层 | 目录 | 职责 |
+|---|---|---|
+| 口径 | `references/rules/` | 业务规则的唯一事实来源（状态默认值、字段选型、净销售、分类层级、组织对照） |
+| 通用 | `references/shared/` | 跨任务共用的方法与契约（澄清、交付、参数写法、结果契约、字段陷阱、错误归因、元数据模型） |
+| 流程 | `references/workflows/` | 一个任务一个文件（日报、分析、库存、追踪、导出、对账、写操作、凭证） |
+| 对象 | `references/objects/` | 本账套存在哪些对象、`form_id` 候选、日期/状态键（私有，脚本生成） |
+
+**新增 `references/shared/object-model.md`**：元数据三层结构、`form_id` 的四个来源、
+物理表命名（`T_` / `V_` / `_L` / `_LK` / `_O` / `_P`）、实体层次判据。
+
+**新增 `references/objects/`（账套私有）**：由 `scripts/build_object_dictionary.py`
+从 ERP 元数据导出（`resources/*.html`，UTF-16LE）生成，覆盖 **1342 个对象、35,019
+个字段**，按 ERP 二级模块拆成 13 个文件。每个对象给出 `form_id` 候选、日期键、
+状态键与约 30 个业务字段标识。已在 `.gitignore` 与 `scripts/package_skill.sh`
+双重排除，不进版本库、不进 `.skill` 分发包。
+
+**新增两个校验脚本：**
+
+- `scripts/check_references.py`（`make refs`）—— 校验所有 `` `references/....md` ``
+  引用路径可达。引用在这里是**加载指令**，Agent 会把它变成
+  `skill_view(file_path=...)`，路径失效就是运行期失败，不是排版问题。
+- `scripts/package_skill.sh` —— 反向校验从 `grep -Fx` 改为 shell glob：原实现无法
+  匹配 `references/objects/*` 这类通配项，整目录会静默漏过。另补正向校验（三层
+  必需文件缺一即构建失败）。
+
+### Fixed — 收款单 / 付款单的金额字段层次记错了
+
+逐字段核对元数据后确认两处方向性错误：
+
+| 旧记录 | 实际 |
+|---|---|
+| 收款单总额 = `FRECTOTALAMOUNTFOR` / `FRECTOTALAMOUNT` | 这两个是**表体的「应收金额」**；表头总额是 `FRECAMOUNT`（本位币）/ `FRECAMOUNTFOR`（原币） |
+| 付款单总额 = `FPAYTOTALAMOUNTFOR` / `FPAYTOTALAMOUNT` | 这两个是**表体**字段（每行重复）；表头应付金额是 `FPAYTOTALAMOUNT_H` / `FPAYTOTALAMOUNTFOR_H` |
+| `FREALRECAMOUNTFOR` 标注为「本位币」 | `FREALRECAMOUNTFOR` 是**原币**；本位币是 `FREALRECAMOUNT_H` |
+
+同时明确 `_H` = 表头（Header）、`FOR` = 原币 —— 两个维度独立，可叠加出现
+（`FPAYTOTALAMOUNTFOR_H` = 表头 + 原币）。`field-reference.md` §八 / §13.3 与
+`account-facts.md` 已同步，并保留「已作废」记录说明来由。
+
+### Fixed — 日期/状态键大小写：从「按模块分片」改为「两条独立轴」
+
+元数据导出实测：**日期键与状态键是两个独立的维度，不能从一个推另一个。**
+
+| 组合 | 对象数 | 典型对象 |
+|---|---|---|
+| `FDATE` + `FDOCUMENTSTATUS` | 14 | 应付单、收款单、付款单、付款申请单、增值税发票 |
+| `FDATE` + `FDocumentStatus` | 16 | **应收单**、其他应收单、其他应付单、月末发出商品单 |
+| `FDate` + `FDOCUMENTSTATUS` | 14 | 内部应收清理单、坏账损失单、应收核销单、调汇单 |
+| `FDate` + `FDocumentStatus` | 120 | 销售、生产、费用、库存、总账凭证（多数） |
+
+原先把应收类一律记成全大写，对应的状态键是错的。另记录元数据自身拼错的
+`FSTatus`（4 个对象）与 `FDocumentstatus`（2 个对象），以及视图与主表拼法不同
+（`V_CN_PAYBILL` 是驼峰，`T_AP_PAYBILL` 全大写）。
+
+`SKILL.md` 新增规则 4.5 与 Core rule 2 / 4 的补注，Verification 增两条自检。
+
+### Changed — 文档与仓库卫生
+
+- `README.md` / `README.en.md` 重写目录结构与设计理念：修正了早已失效的文件名
+  （`verified-fields.md`、`customization-guide.md`、`deployment-notes.md` 等均不存在）。
+- `CONTRIBUTING.md` 新增「改动该落在哪一层」判定表与 `make verify` 流程。
+- `CLAUDE.md` 补分层约定与脚本清单。
+- `Makefile` 新增 `refs` / `verify` 目标。
+- 「应收单 `D` = 作废」一条标注为**导出无法自证**（元数据默认值对两张单据写的是同一
+  句套话），需以 `query_metadata` 的 `Extends` 为准。
+
 ## [1.19.0] - 2026-12-16
 
 ### Changed — 三金额从「销售类」扩到「全部单据」，并新增强制核对闸门
@@ -750,6 +823,7 @@ no narrating tool calls the user can see ← 压制"调用前说明"
 - `references/periodic-report-workflow.md`, `customization-guide.md`
 - GitHub Actions release workflow: packages `.skill` file on tag push
 
+[1.20.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.19.0...v1.20.0
 [1.16.0]: https://github.com/libaoliang34/kingdee-k3cloud-skill/compare/v1.15.0...v1.16.0
 [1.8.0]: https://github.com/libaoliang34/kingdee-k3cloud-skill/releases
 [1.5.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.4.0...v1.5.0

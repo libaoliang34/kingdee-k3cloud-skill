@@ -3,9 +3,9 @@
 > **本文件负责：** 对账这一个场景：口径与统计的差异、四步流程、差异模式判读、
 > 本场景专属陷阱。
 >
-> **本文件不负责：** 销售统计口径（→ `sales-business-rules.md`）、导出与完整性判据
-> （→ `mcp-result-contract.md` §三、`large-query-strategy.md`）、错误归因
-> （→ `common-errors.md`）。
+> **本文件不负责：** 销售统计口径（→ `references/rules/sales-business-rules.md`）、导出与完整性判据
+> （→ `references/shared/mcp-result-contract.md` §三、`references/shared/large-query-strategy.md`）、错误归因
+> （→ `references/shared/common-errors.md`）。
 
 触发场景：用户给一张「单号 + 金额 + 数量」的表（如退货清单），要求逐单号到金蝶
 核对是否一致、返回不一致的单号。这是**对账**，不是统计——口径与 `SKILL.md` 规则 4
@@ -25,7 +25,7 @@
 
 > 外部表通常只给了一个金额。跟用户确认它对应哪一项再比：合同/开票口径对**价税合计**，
 > 收入/台账口径对**不含税**。拿错项对出来的"差异"全是税额，不是真差异。
-> 三项都导出后，`价税 = 不含税 + 税额` 可当内部一致性自检（`field-reference.md` §13.4）。
+> 三项都导出后，`价税 = 不含税 + 税额` 可当内部一致性自检（`references/shared/field-reference.md` §13.4）。
 
 ## 二、标准流程（4 步）
 
@@ -61,13 +61,13 @@
   超时后先 `ls -la` 导出目录看目标文件的 mtime/大小，存在且完整就直接用，
   不要盲目重跑（全历史级导出一次要几分钟）。
 > 本场景用 `query_bill_to_file` 是**正当的**：对账是"导出明细列表逐单比"，
-> 不聚合，单内少一行会立刻在比对里暴露。判据见 `mcp-result-contract.md` §三。
+> 不聚合，单内少一行会立刻在比对里暴露。判据见 `references/shared/mcp-result-contract.md` §三。
 
 - **`count_bill` 与导出行数不是同一个量**：本场景的过滤串只有日期（纯表头），
   `count_bill` 数的是表头行，明细导出因行展开必然数倍于它，**不能把两者当"应相等"
-  来核对**。按 `mcp-result-contract.md` §三 的「纯表头」判据核对。
+  来核对**。按 `references/shared/mcp-result-contract.md` §三 的「纯表头」判据核对。
 - **对账自身的金额核对**：虽然对账是逐单比、不做汇总，但每份导出文件应先自检
   `价税合计 = 不含税 + 税额`（逐行）。自检失败说明导出字段取错，后续逐单比
-  出来的"差异"全是假的。判据见 `mcp-result-contract.md` §3.4。
+  出来的"差异"全是假的。判据见 `references/shared/mcp-result-contract.md` §3.4。
 - **外部表只给一个金额时，先问清是哪一项**：合同/开票口径对**价税合计**，
   收入/台账口径对**不含税**。拿错项比出来的差异等于税额本身。

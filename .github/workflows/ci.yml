@@ -19,12 +19,24 @@ jobs:
         run: |
           files=(
             "kingdee-k3cloud/SKILL.md"
-            "kingdee-k3cloud/references/verified-fields.md"
-            "kingdee-k3cloud/references/common-errors.md"
+            "kingdee-k3cloud/references/rules/sales-business-rules.md"
+            "kingdee-k3cloud/references/rules/org-structure.md"
+            "kingdee-k3cloud/references/shared/object-model.md"
+            "kingdee-k3cloud/references/shared/field-reference.md"
+            "kingdee-k3cloud/references/shared/common-errors.md"
+            "kingdee-k3cloud/references/shared/mcp-result-contract.md"
+            "kingdee-k3cloud/references/workflows/daily-report-workflow.md"
+            "kingdee-k3cloud/references/workflows/write-operations.md"
+            "scripts/build_object_dictionary.py"
+            "scripts/check_references.py"
+            "scripts/package_skill.sh"
           )
           for f in "${files[@]}"; do
             [ -f "$f" ] && echo "✓ $f" || { echo "✗ missing: $f"; exit 1; }
           done
+
+      - name: Check reference links resolve
+        run: python3 scripts/check_references.py
 
       - name: Validate registry.json schema
         run: |
@@ -40,6 +52,9 @@ jobs:
           assert isinstance(d['tags'], list) and d['tags'], 'tags must be non-empty list'
           print('registry.json schema OK')
           EOF
+
+      - name: Build bundle (private-path guard runs inside)
+        run: ./scripts/package_skill.sh
 
       - name: Markdown lint
         uses: DavidAnson/markdownlint-cli2-action@v25.0.0

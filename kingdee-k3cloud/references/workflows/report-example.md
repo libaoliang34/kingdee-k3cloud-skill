@@ -4,11 +4,11 @@
 > 分期口径**（月度分析什么时候必填、合计怎么对账）。
 >
 > **本文件不负责：** 格式骨架（→ `SOUL.md` §2，本文件只示范不定义）、
-> 结果块内容（→ `delivery-rules.md`）、失败重试（→ `delivery-rules.md` §二）、
-> 业务口径（→ `sales-business-rules.md`）。
+> 结果块内容（→ `references/shared/delivery-rules.md`）、失败重试（→ `references/shared/delivery-rules.md` §二）、
+> 业务口径（→ `references/rules/sales-business-rules.md`）。
 >
 > **本文件里的数字全部是示例值**，不是任何部署的基线。真实基线只写在
-> `account-facts.md`。
+> `references/shared/account-facts.md`。
 
 ---
 
@@ -176,7 +176,7 @@
 
 **验证情况那一段必须带对账等式**，例如：
 
-- **明细行数 vs `count_bill`**：按 `mcp-result-contract.md` §三 的判据写（含表体
+- **明细行数 vs `count_bill`**：按 `references/shared/mcp-result-contract.md` §三 的判据写（含表体
   字段才算「相等」；纯表头过滤用去重 `FBillNo` 数）；
 - 净销量 == 销量 − 退货；
 - 月度合计 == 总额。

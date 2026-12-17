@@ -3,8 +3,8 @@
 > **本文件负责：** `GL_VOUCHER` 这一张表单的字段体系（表头 / 分录）、常用查询示例、
 > 禁用字段。
 >
-> **本文件不负责：** 业务口径（→ `sales-business-rules.md`）、字段通用陷阱
-> （→ `field-reference.md`）、查询策略（→ `large-query-strategy.md`）。
+> **本文件不负责：** 业务口径（→ `references/rules/sales-business-rules.md`）、字段通用陷阱
+> （→ `references/shared/field-reference.md`）、查询策略（→ `references/shared/large-query-strategy.md`）。
 >
 > ⚠️ 以下规则仅适用于 GL_VOUCHER（总账凭证）
 

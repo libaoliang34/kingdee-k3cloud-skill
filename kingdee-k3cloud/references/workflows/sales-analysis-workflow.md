@@ -3,17 +3,17 @@
 > **本文件负责：** 按客户 / 业务员 / 产品 / 期间对比这四个分析维度的查询组合与
 > 输出形态。
 >
-> **本文件不负责：** 销售口径（→ `sales-business-rules.md`）、跨度选型与完整性校验
-> （→ `large-query-strategy.md`、`mcp-result-contract.md`）、周报/月报模板
-> （→ `periodic-report-workflow.md`）。
+> **本文件不负责：** 销售口径（→ `references/rules/sales-business-rules.md`）、跨度选型与完整性校验
+> （→ `references/shared/large-query-strategy.md`、`references/shared/mcp-result-contract.md`）、周报/月报模板
+> （→ `references/workflows/periodic-report-workflow.md`）。
 
 按客户、业务员、产品等维度对销售数据进行多角度分析的标准流程。
 
 > 所有字段均经 MCP 实测验证。金额一律**三项一组**：价税合计 `FAllAmount_LC`、不含税
 > `FAmount_LC`、税额 `FTaxAmount_LC`，均为**本位币·行级**，**直接求和**即可；不要用
 > 原币 `FAllAmount` / `FAmount` / `FEntryTaxAmount`（口径见
-> `sales-business-rules.md` §2.2）。只有表头级字段（`FBill*` 前缀）才需要按 `FBillNo`
-> 去重，两套字段名见 `field-reference.md` §十三。
+> `references/rules/sales-business-rules.md` §2.2）。只有表头级字段（`FBill*` 前缀）才需要按 `FBillNo`
+> 去重，两套字段名见 `references/shared/field-reference.md` §十三。
 
 ---
 
@@ -76,7 +76,7 @@ query_bill_json(
 不限定单个客户、统计整月所有客户排名时（单月可达 2 万单 / 6 万行），按下面顺序做：
 
 1. `count_bill` 按周（忙月按 4~5 天）分片拿**精确**表头单数——注意过滤串全是表头字段时
-   数的是单据数，不是明细行数（核对式见 `account-facts.md` 第 1 条）。
+   数的是单据数，不是明细行数（核对式见 `references/shared/account-facts.md` 第 1 条）。
 2. 每个时间片一次 `query_bill_to_file`（`max_rows` 省略用默认 500,000），
    `field_keys="FBillNo,FDate,FCustId.FNumber,FCustId.FName,FQty,FAllAmount_LC,FAmount_LC,FTaxAmount_LC,FSaleOrgId.FNumber"`。
 3. **合并全部分片后再排名**——按片单独取 Top-N 会漏跨片客户。
@@ -149,7 +149,7 @@ query_bill_json(
 ### ⚠️ 金额三项在产品分析中的一致性
 产品/客户/业务员三个维度用的都是同一组行级字段（`FAllAmount_LC` / `FAmount_LC` /
 `FTaxAmount_LC`），均**直接分组求和**，任何维度都不按 `FBillNo` 去重。
-只有**订单数**这个指标才按 `FBillNo` 去重。字段层次见 `field-reference.md` §十三。
+只有**订单数**这个指标才按 `FBillNo` 去重。字段层次见 `references/shared/field-reference.md` §十三。
 
 ---
 
@@ -210,7 +210,7 @@ filter_string="FDate >= '2025-02-01' AND FDate < '2025-03-01' AND FDocumentStatu
 ## 六之二、分析结论出袋前的金额核对（必做）
 
 排名/分组/对比类分析天然会汇总金额，所以**每份分析结果都要过
-`mcp-result-contract.md` §3.4 的三道校验**：
+`references/shared/mcp-result-contract.md` §3.4 的三道校验**：
 
 1. 逐行 `价税合计 = 不含税 + 税额`；
 2. 汇总 `Σ价税 = Σ不含税 + Σ税额`；
@@ -226,7 +226,7 @@ filter_string="FDate >= '2025-02-01' AND FDate < '2025-03-01' AND FDocumentStatu
 
 ## 七、数据量控制
 
-**唯一口径见 `large-query-strategy.md`，本节不复述跨度表。** 与本文件相关的四条：
+**唯一口径见 `references/shared/large-query-strategy.md`，本节不复述跨度表。** 与本文件相关的四条：
 
 1. **汇总类分析（按客户/业务员/物料分组、排名、月度汇总）一律用
    `query_bill_range(chunk="week")`**，业务条件写进 `extra_filter`；一个单据 + 一个
@@ -234,7 +234,7 @@ filter_string="FDate >= '2025-02-01' AND FDate < '2025-03-01' AND FDocumentStatu
 2. **不要用 `query_bill_to_file` 做汇总**：它没有排序参数，单页放不下时 `StartRow`
    翻页会同时产生重复行与漏行，去重也修不了漏掉的那部分。它只适合"导出明细列表给
    用户下载"。
-3. **落盘后必须对账，判据见 `mcp-result-contract.md` §三**（按过滤串是否含表体
+3. **落盘后必须对账，判据见 `references/shared/mcp-result-contract.md` §三**（按过滤串是否含表体
    字段分两种算法，写反会误判"数据不完整"）。
 4. **忙月降粒度**：若某周行数超 `page_size`（默认 2000），把 `chunk` 降到 `"day"`。
 

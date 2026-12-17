@@ -3,8 +3,8 @@
 > **本文件负责：** 按时间跨度选哪个工具、`page_size` / `max_rows` / `chunk` 怎么设、
 > 以及**导出后拿什么判据确认数据完整**。
 >
-> **本文件不负责：** 返回值具体形状（→ `mcp-result-contract.md`）、字段名
-> （→ `field-reference.md`）、业务口径（→ `sales-business-rules.md`）。
+> **本文件不负责：** 返回值具体形状（→ `references/shared/mcp-result-contract.md`）、字段名
+> （→ `references/shared/field-reference.md`）、业务口径（→ `references/rules/sales-business-rules.md`）。
 
 ---
 
@@ -52,8 +52,8 @@
 >
 > 对策按代价从低到高：
 >
-> 1. **导出后按 `mcp-result-contract.md` §三 的判据做校验**（最实用）；
-> 2. 与 `account-facts.md` 的**定案基线**对账（行数 / 单数 / 数量 / 金额 / SKU 数）；
+> 1. **导出后按 `references/shared/mcp-result-contract.md` §三 的判据做校验**（最实用）；
+> 2. 与 `references/shared/account-facts.md` 的**定案基线**对账（行数 / 单数 / 数量 / 金额 / SKU 数）；
 > 3. 需要严格有序时，在代码里按 `FBillNo` + 行内容排序后再比对。
 
 ```python
@@ -74,11 +74,11 @@ result = query_bill_range(
 
 - 业务过滤写进 **`extra_filter`**（不是 `filter_string`）；服务端以
   `(extra_filter) AND <日期条件>` 拼接。
-- `output_path` 只填**纯文件名**（见 `export-and-pivot-workflow.md` Step 0）。
+- `output_path` 只填**纯文件名**（见 `references/workflows/export-and-pivot-workflow.md` Step 0）。
 - `query_bill_range` **没有** `format` / `order_string` / `max_rows` 参数；落盘永远是
   ndjson，行数上限是服务端硬编码的 **500,000 / 片**。
 - 留空 `output_path` = 内联返回，此时受 20,000 行/片、50,000 行总量、400 片三道闸门
-  约束（见 `mcp-result-contract.md` §一），超了就是**数据不完整**。
+  约束（见 `references/shared/mcp-result-contract.md` §一），超了就是**数据不完整**。
 - **内联数据写入 spillover 文件后有 2 MB 硬上限**：超过即被截断，读取时 `json.loads` 抛
   `Invalid control character` 或解析失败。当 `count_bill` 预估行数 × 每行字段数 × 字符数
   超过 2 MB（**本账套实测 6,500 行销售订单明细即可触及**）时，必须传 `output_path` 落盘，
@@ -123,7 +123,7 @@ result = query_bill_range(
   分录序号」这种去重键往往不可用，去重只能按整行内容列。
 
 > 以上是**服务端行为**，不是某个部署的数据特征 —— 所以它们在这里，不在
-> `account-facts.md`。实例笔记只记「本部署数值」（基线、ID 大小写、字典）。
+> `references/shared/account-facts.md`。实例笔记只记「本部署数值」（基线、ID 大小写、字典）。
 
 ---
 
@@ -133,7 +133,7 @@ result = query_bill_range(
 
 ### 4.1 判据唯一来源
 
-**完整判据（按过滤串是否含表体字段分流）见 `mcp-result-contract.md` §三**，本节
+**完整判据（按过滤串是否含表体字段分流）见 `references/shared/mcp-result-contract.md` §三**，本节
 不复制。只强调一句：
 
 > ⚠️ **纯表头过滤时写「`row_count` 必须等于 `count_bill`」是错的** —— 导出是明细
@@ -144,7 +144,7 @@ result = query_bill_range(
 行数对得上仍可能数量对不上（重复行与漏行互相抵消）。所以汇总类查询还要：
 
 1. 与该部署的**基线**逐项核对（行数 / 单数 / 数量 / 金额 / SKU 数）；
-2. 基线在 `account-facts.md`，且**带导出日期**；
+2. 基线在 `references/shared/account-facts.md`，且**带导出日期**；
 3. 对不上时的排查顺序：**先按 ERP 侧回改解释 → 再查过滤条件 → 最后才怀疑翻页错位**。
 
 ### 4.3 超时不等于失败
@@ -165,4 +165,4 @@ mtime 与大小，完整就直接用，不要盲目重跑（全量导出一次�
   写合计行时用 `dict.fromkeys(COLS, "")` 打底再逐列赋值，不要手敲中文括号键名。
 - 聚合时**行级字段直接求和**（`FAllAmount_LC` / `FAmount_LC` / `FTaxAmount_LC` / `FQty`），
   只有表头级字段（`FBill*` 前缀）才按 `FBillNo` 去重——两套字段名见
-  `field-reference.md` §十三。
+  `references/shared/field-reference.md` §十三。

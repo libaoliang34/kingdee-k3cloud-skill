@@ -26,9 +26,29 @@
 
 | 文件 | 说明 |
 |------|------|
-| `kingdee-k3cloud/SKILL.md` | 主技能文件，LLM 操作入口 |
-| `kingdee-k3cloud/references/` | 各模块详细参考文档 |
+| `kingdee-k3cloud/SKILL.md` | 主技能文件，LLM 操作入口（路由 + 硬规则 + 最贵的坑） |
+| `kingdee-k3cloud/references/rules/` | 业务口径，唯一事实来源 |
+| `kingdee-k3cloud/references/shared/` | 跨任务通用的方法与契约 |
+| `kingdee-k3cloud/references/workflows/` | 一个任务一个文件 |
+| `kingdee-k3cloud/references/objects/` | **账套私有**对象字典，脚本生成，gitignore + 打包排除 |
+| `scripts/build_object_dictionary.py` | 从 `resources/*.html`（ERP 元数据导出）生成对象字典 |
+| `scripts/check_references.py` | 校验所有 `references/...` 引用可达（`make refs`） |
+| `scripts/package_skill.sh` | 打 `.skill`，含私有文件泄漏反向校验 |
 | `registry.json` | 版本号，Skill 注册表读取 |
+
+## 分层约定（改文档前先看）
+
+一个文件只负责一类问题：
+
+- 字段**是否可用 / 会不会 500** → `kingdee-k3cloud/references/shared/field-reference.md`
+- 字段**该不该用 / 算不算换货** → `kingdee-k3cloud/references/rules/`
+- 字段**在哪张单上叫什么 / form_id 怎么拼** → `kingdee-k3cloud/references/objects/`（或 `query_metadata`）
+- 某任务**怎么做** → `kingdee-k3cloud/references/workflows/`
+
+同一判据不写两份：找到 owner 文件、在那里改，其余位置只引用路径。改完跑 `make refs`。
+
+**引用一律写完整路径** `` `references/<层>/<文件>.md` ``，不写裸文件名 —— Agent 会把
+引用直接变成 `skill_view(file_path=...)`，裸名在分发包里解析不到。
 
 ## 与 mcp repo 的关系
 

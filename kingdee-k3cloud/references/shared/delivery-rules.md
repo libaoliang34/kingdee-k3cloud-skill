@@ -4,8 +4,8 @@
 > 怎么交付与核实。
 >
 > **本文件不负责：** 展示格式（→ `SOUL.md` §2，本文件一句都不复述）、何时必须先
-> 澄清（→ `clarification-rules.md`）、完整交付范例（→ `report-example.md`）、
-> 返回值字段语义（→ `mcp-result-contract.md`）。
+> 澄清（→ `references/shared/clarification-rules.md`）、完整交付范例（→ `references/workflows/report-example.md`）、
+> 返回值字段语义（→ `references/shared/mcp-result-contract.md`）。
 
 ---
 
@@ -22,7 +22,7 @@
 - 用 `query_bill_range`（内联）时报告 `truncated_chunks`；非 0 即不完整。
 - 用 `count_bill` 时报告 `is_exact`；`false` 表示服务器施加了上限，此时**缩小过滤
   条件**，不要按月分片累加。
-- 用落盘工具时报告 `row_count`，并按 `mcp-result-contract.md` §三选对的判据核对。
+- 用落盘工具时报告 `row_count`，并按 `references/shared/mcp-result-contract.md` §三选对的判据核对。
 
 > **不要把"取了第一页"说成"全部数据"。**
 
@@ -32,7 +32,7 @@
 |---|---|
 | 工具返回 `{"error": ...}` | 原样引用错误信息，说明是参数问题还是环境问题 |
 | 金蝶业务错误（`ResponseStatus.IsSuccess: false`） | 引用 `Errors[].Message`，不要美化 |
-| 写入类工具可能部分成功 | 说明"未核实前后状态前，按可能部分生效处理"（见 `write-operations.md`） |
+| 写入类工具可能部分成功 | 说明"未核实前后状态前，按可能部分生效处理"（见 `references/workflows/write-operations.md`） |
 | 字段名报 500 | 说明"字段名不存在，我去 `query_metadata` 核对"，而不是换个字段重试后假装成功 |
 | 落盘返回 `row_count: 0` | 先排除字段名问题，再下"确实没数据"的结论 |
 
@@ -44,7 +44,7 @@
 | 场景 | 必须包含 |
 |---|---|
 | 查询类 | 返回行数、是否 `truncated` / `exhausted`、数据是否完整 |
-| **汇总金额类** | 除上面的完整性信息，**必填金额核对结果**：逐行恒等式通过数、汇总恒等式等式、以及能否相互印证。格式见 `mcp-result-contract.md` §3.4 |
+| **汇总金额类** | 除上面的完整性信息，**必填金额核对结果**：逐行恒等式通过数、汇总恒等式等式、以及能否相互印证。格式见 `references/shared/mcp-result-contract.md` §3.4 |
 | 探测类（`count_bill`） | 精确行数、`is_exact` 真假 |
 | 落盘类 | 文件路径、`row_count`、文件大小、完整性判据与结论 |
 | 元数据类 | 找到的字段数 / 关键字段名 / 是否存在 |
@@ -82,7 +82,7 @@
 ### 3.0 交付流程
 
 ```text
-1. 按 large-query-strategy.md 选工具落盘（要 csv 用 query_bill_to_file(format="csv")）
+1. 按 `references/shared/large-query-strategy.md` 选工具落盘（要 csv 用 query_bill_to_file(format="csv")）
 2. 读返回的 path —— 用它，不要自己拼路径
 3. 若用户要 .xlsx：在能访问该文件的本地环境用 openpyxl 另存，明确告知是本地转换
 4. 交付时提供：文件名、生成时间、行数、口径、获取方式
@@ -139,7 +139,7 @@
 ## 四、冲突时的优先级
 
 1. **格式**：`SOUL.md` §2。本技能不得有自己的格式规定；金蝶的范例见
-   `report-example.md`，它只示范、不定义格式。
-2. **业务口径**：`sales-business-rules.md` 是唯一来源。`account-facts.md` 只提供
+   `references/workflows/report-example.md`，它只示范、不定义格式。
+2. **业务口径**：`references/rules/sales-business-rules.md` 是唯一来源。`references/shared/account-facts.md` 只提供
    「本部署该项实测值/基线」，不能覆盖口径。
 3. **不猜 > 透明 > 完整 > 可交付**：四者冲突时，先保证不产出无依据的数字。

@@ -2,8 +2,8 @@
 
 > **本文件负责：** 判断"哪些条件缺失就必须先问"，以及怎么用**真实数据**做候选项。
 >
-> **本文件不负责：** 展示格式（→ `SOUL.md` §2）、结果块该写什么（→ `delivery-rules.md`）、
-> 文件交付（→ `delivery-rules.md` §三）、完整范例（→ `report-example.md`）。
+> **本文件不负责：** 展示格式（→ `SOUL.md` §2）、结果块该写什么（→ `references/shared/delivery-rules.md`）、
+> 文件交付（→ `references/shared/delivery-rules.md` §三）、完整范例（→ `references/workflows/report-example.md`）。
 >
 > **核心原则：宁可多问一次，也不用错误的业务条件生成"看起来对"的数字。**
 
@@ -17,8 +17,8 @@
 动作，不是用户关心的步骤。计划里出现「读取 xxx.md」说明你把内部动作当成了进度。
 
 ```text
-❌ 1. 读取 references/account-facts.md 确认 A1-UV 分类字典和字段
-❌ 2. 读取 references/sales-business-rules.md 确认销售统计口径
+❌ 1. 读取 `references/shared/account-facts.md` 确认 A1-UV 分类字典和字段
+❌ 2. 读取 `references/rules/sales-business-rules.md` 确认销售统计口径
 ✅ 1️⃣ 探测三类单据的精确行数 … 5️⃣ 输出报告
 ```
 
@@ -40,8 +40,8 @@
 | 组织 / 部门 / 客户 / 物料未指定且有多个候选 | "查华东的销售" —— 华东是哪个组织或部门？ |
 | 字段值不确定 | 用户说一个部门简称，系统里存的是全称 |
 | 口径不确定 | "销售额"是含税还是不含税、本位币还是原币、扣不扣退货 |
-| 分类层级不确定 | "A1-UV 分类" —— 先查 `account-facts.md` 的分类值字典；字典没有再逐级探测（见 `sales-business-rules.md` §六） |
-| 组织说法是相对词 | "我司" / "总部" / "子公司" / "分公司" —— 见 `org-structure.md` §六；**"子公司"必须问明是哪一家** |
+| 分类层级不确定 | "A1-UV 分类" —— 先查 `references/shared/account-facts.md` 的分类值字典；字典没有再逐级探测（见 `references/rules/sales-business-rules.md` §六） |
+| 组织说法是相对词 | "我司" / "总部" / "子公司" / "分公司" —— 见 `references/rules/org-structure.md` §六；**"子公司"必须问明是哪一家** |
 
 ### 1.2 正确做法：用真实数据做选项
 
@@ -61,10 +61,10 @@ Agent：（识别出缺少时间范围，且"销售订单"可能涉及多个销�
 
 | 候选维度 | 用什么查 | 注意事项 |
 |---|---|---|
-| 组织 | `query_bill_json(form_id="ORG_Organizations", field_keys="FNumber,FName")` | 简称→全称见 `org-structure.md` |
+| 组织 | `query_bill_json(form_id="ORG_Organizations", field_keys="FNumber,FName")` | 简称→全称见 `references/rules/org-structure.md` |
 | 部门 | `query_bill_json(form_id="BD_Department", field_keys="FNumber,FName")` | 部门重名常见，需带编码区分 |
 | 客户 | `query_bill_json(form_id="BD_Customer", ..., filter_string="FName like '%关键词%'")` | 先模糊搜缩小范围，再精确确认 |
-| 物料 / 分类 | `BD_MATERIAL` + `query_metadata` | 见 `sales-business-rules.md` §六 |
+| 物料 / 分类 | `BD_MATERIAL` + `query_metadata` | 见 `references/rules/sales-business-rules.md` §六 |
 | 单据状态 / 类型 / 销售方式等枚举 | `query_metadata(form_id)` 的 `Extends` | 枚举值是编码，不要用中文猜 |
 
 ### 1.3 选项展示规则
@@ -73,7 +73,7 @@ Agent：（识别出缺少时间范围，且"销售订单"可能涉及多个销�
 - 候选超过 ~10 个时，先请用户给关键词缩小范围，不要一次倾倒上百个。
 - **不要重复询问**用户已经明确给过的条件。
 - 只问**影响结果且缺失**的条件 —— 不要为了凑流程把所有字段都问一遍。
-- 候选查询本身也要透明（见 `delivery-rules.md` §一），说明"为了列部门，我查了
+- 候选查询本身也要透明（见 `references/shared/delivery-rules.md` §一），说明"为了列部门，我查了
   BD_Department"。
 
 ### 1.4 查询不到候选时怎么办
@@ -88,8 +88,21 @@ Agent：（识别出缺少时间范围，且"销售订单"可能涉及多个销�
 
 - ❌ 猜一个"看起来合理"的部门 / 客户 / 日期，然后给出数字。
 - ❌ 擅自把范围从"一个月"扩到"近三个月"来"凑够数据"。
-- ❌ 把用户的简称直接写进 `filter_string`（会 0 行且不报错，见 `org-structure.md`）。
+- ❌ 把用户的简称直接写进 `filter_string`（会 0 行且不报错，见 `references/rules/org-structure.md`）。
 - ❌ 用 `like` 硬凑候选（关联字段的 `like` 会静默返回 0 行）。
+
+### 1.6 澄清未获回复时的降级路径（不要卡在原地）
+
+`clarify` 返回 `skipped` / `timed_out` / `undelivered` 时：**不要中止任务，也不要重复追问**。按下面顺序：
+
+1. 采用你标为「推荐」的那一项继续执行——所以**推荐项必须是默认安全值**并放在选项
+   首位。互不依赖的待确认条件放进一次提问，未获回复时一次性按默认值降级，不要逐个追问。
+2. 在报告「统计口径」里写明该口径是**默认选择**而非用户确认，并在「遗留问题」里给出
+   改口径需重跑哪几步。
+3. 结论正文里依赖该默认值的判断，要带一句口径限定，让用户能一步指出出入。
+
+这是 §二「用户说不用问了」的同一条降级规则，只是触发原因从用户明示变成无回复。
+**绠不静默把默认值当成已确认口径。**
 
 ---
 

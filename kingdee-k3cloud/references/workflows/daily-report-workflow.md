@@ -5,14 +5,14 @@
 > **本文件负责：** 日报这一个场景的固定查询序列（哪几张单据、各查哪些字段、怎么
 > 拼成日报）与输出格式。
 >
-> **本文件不负责：** 销售口径公式（→ `sales-business-rules.md`）、周报/月报
-> （→ `periodic-report-workflow.md`）、字段可用性（→ `field-reference.md`）。
+> **本文件不负责：** 销售口径公式（→ `references/rules/sales-business-rules.md`）、周报/月报
+> （→ `references/workflows/periodic-report-workflow.md`）、字段可用性（→ `references/shared/field-reference.md`）。
 
 ---
 
 ## 标准 5 步查询
 
-> ⚠️ **本文件所有 `max_rows` 一律是 20000，不要改成 2000**：单日销售/出库明细行数轻松超 2000（实测 2026-12-11：销售 2,232 行、出库 4,301 行），2000 会静默截断（`exhausted: false`）。大响应不要拉回对话——先用 `count_bill` 报数，需要明细就落盘（`large-query-strategy.md`）。
+> ⚠️ **本文件所有 `max_rows` 一律是 20000，不要改成 2000**：单日销售/出库明细行数轻松超 2000（实测 2026-12-11：销售 2,232 行、出库 4,301 行），2000 会静默截断（`exhausted: false`）。大响应不要拉回对话——先用 `count_bill` 报数，需要明细就落盘（`references/shared/large-query-strategy.md`）。
 > 另：`execute_code` 在 cron 无人值守会话被策略拦截，聚合脚本改用 write_file + `terminal python3 脚本路径`（heredoc 也被拦，只能跑已落盘的 .py 文件）。
 > ✅ **服务端更新后 `count_bill` 已无 5000 探针上限**（2026-12-13 实测：`STK_Inventory FBaseQty=0` 精确返回 1,955,146、`0<FBaseQty<50` 精确 277,714，均 `is_exact: true`）——库存预警直接报精确数并注明「组织×仓库×物料记录条数」口径，不再写「≥5000 下限」。销售/出库/入库明细建议直接 `query_bill_to_file` 落盘（KD_EXPORT_DIR 本机可读），避免 query_bill_all 大响应 inline 溢出。
 
@@ -34,8 +34,8 @@ query_bill_all(
 它们都是**行级**字段，同一 `FBillNo` 会出现多行，每行金额不同。
 **直接对所有行求和即可** —— 不要按 `FBillNo` 去重，去重会漏掉多行订单的其余行。
 不用原币字段 `FAllAmount` / `FAmount` / `FEntryTaxAmount`（口径见
-`sales-business-rules.md` §2.2）。（行级/表头级的字段名对照见
-`field-reference.md` §十三。）
+`references/rules/sales-business-rules.md` §2.2）。（行级/表头级的字段名对照见
+`references/shared/field-reference.md` §十三。）
 
 ### Step 2 — 销售出库单（含开单人和仓库）
 
@@ -92,7 +92,7 @@ query_bill_all(
 > 一起算成「低库存」，给出的预警数字会变多且不可解释。负库存应单独查
 > `FBaseQty < 0` 并作为异常项汇报。
 > **数量口径**：`FBaseQty` 是基本单位数量，与界面「库存量（基本单位）」一致；
-> 若用户口径是「库存量（主单位）」，应改用 `FQty`（详见 `field-reference.md` §六）。
+> 若用户口径是「库存量（主单位）」，应改用 `FQty`（详见 `references/shared/field-reference.md` §六）。
 > **低库存数据量可能极大（数万件）** — `query_bill_all` 超过 1MB 时会写 spillover 文件，见 Pitfalls 中「spillover 大文件解析」。不要期望一行 `json.loads` 能读完。
 
 ---
@@ -148,11 +148,11 @@ print(len(bill_nos), total_all, total_net, total_tax)    # 订单数 + 三项金
 ```
 
 > 需要按单汇总时再分组（`orders[bill_no] += amount`），但**汇总总额不必经过这一步**。
-> 行级/表头级两套字段名与层次判据见 `field-reference.md` §十三。
+> 行级/表头级两套字段名与层次判据见 `references/shared/field-reference.md` §十三。
 ## 出报表前的金额核对（必做）
 
 日报的数字出去就代表当日经营情况，**汇总完必须过一遍
-`mcp-result-contract.md` §3.4 的三道校验**，全过才写进结果：
+`references/shared/mcp-result-contract.md` §3.4 的三道校验**，全过才写进结果：
 
 1. 逐行 `FAllAmount_LC == FAmount_LC + FTaxAmount_LC`（容差 ±0.02）；
 2. 汇总 `Σ价税 == Σ不含税 + Σ税额`；
@@ -172,7 +172,7 @@ print(len(bill_nos), total_all, total_net, total_tax)    # 订单数 + 三项金
   条件后整张报表空了，先去掉它验证；必要时改为取回全量、在代码里按客户名剔除。
   内部客户的**查法**：用 `query_bill_json(form_id="BD_Customer",
   filter_string="FName like '%内部%' or FName like '%自购%'")` 搜一遍；
-  **本账套的实际关键词**见 `account-facts.md`「单号前缀 / 仓库 / 内部客户」一节。
+  **本账套的实际关键词**见 `references/shared/account-facts.md`「单号前缀 / 仓库 / 内部客户」一节。
 
 ---
 

@@ -3,8 +3,8 @@
 > **本文件负责：** 销售类问题的**唯一口径来源**：单据状态默认值、销售订单的字段
 > 映射、换货排除、净销售公式、产品分类的层级识别与探测顺序。
 >
-> **本文件不负责：** 查询怎么写（→ `filter-string-forms.md`）、选哪个工具
-> （→ `large-query-strategy.md`）、字段是否存在（→ `field-reference.md`）。
+> **本文件不负责：** 查询怎么写（→ `references/shared/filter-string-forms.md`）、选哪个工具
+> （→ `references/shared/large-query-strategy.md`）、字段是否存在（→ `references/shared/field-reference.md`）。
 
 本文件是**销售类问题唯一的口径来源**：单据状态默认值、销售订单的字段映射、净销售
 的计算公式、产品分类的层级识别。
@@ -13,11 +13,11 @@
 >
 > | 标记 | 含义 |
 > |---|---|
-> | ✅ 已实测 | 在本仓库 `field-reference.md` 有实测记录，可直接用 |
+> | ✅ 已实测 | 在本仓库 `references/shared/field-reference.md` 有实测记录，可直接用 |
 > | ⚠️ 需验证 | 业务语义明确但**本部署的字段名/表单 ID 尚未实测**，用前必须 `query_metadata` 确认 |
 >
 > **标 ⚠️ 的绝不允许直接写进 `filter_string` 或 `field_keys`。** 先用一次
-> `query_metadata(form_id)` 核对，把结果记到 `account-facts.md` 后再用。
+> `query_metadata(form_id)` 核对，把结果记到 `references/shared/account-facts.md` 后再用。
 
 ---
 
@@ -71,11 +71,17 @@
 三者与"销售日期"语义不同、数值不同，混用会让区间边界上的单据多算或漏算。
 半开区间写法：`FDate >= 'YYYY-MM-01' AND FDate < 'YYYY+1-01'`（大写 `AND`）。
 
+> ⚠️ **本条只适用于销售类单据（销售订单 / 退货通知单 / 销售出库单）。** 别的模块
+> **键名拼法可能不同**：应收单、应付单、收款单、付款单、增值税发票在本账套用
+> **全大写 `FDATE` / `FDOCUMENTSTATUS`**，写驼峰就是 500。跨单据时照抄该单据的拼法
+> —— 见 `references/shared/object-model.md` §四，或直接看
+> `references/objects/<域>.md` 的「对象一览」。
+
 ### 2.2 金额一次报三项：价税合计 + 不含税 + 税额
 
 > 📌 **本节是「统计金额时报哪几项」的唯一定义处。** 其他文件（`SKILL.md` 规则 4 与
-> Core rules、`field-reference.md` §十三、六个 workflow、`report-example.md`、
-> `account-facts.md`）出现这三个金额时，都是**引用**本节的结论。
+> Core rules、`references/shared/field-reference.md` §十三、六个 workflow、`references/workflows/report-example.md`、
+> `references/shared/account-facts.md`）出现这三个金额时，都是**引用**本节的结论。
 > 口径有分歧时以本节为准。
 
 **铁律：任何「统计金额」的请求，都必须同时给出下面三项，缺一不可。**
@@ -89,7 +95,7 @@
 > 上表用的是**销售类字段名**。这套名字在 **8 张单据上完全通用**（销售订单 / 销售出库单 /
 > 退货通知单 / 退货通知单新 / 销售退货单 / 采购订单 / 采购入库单 / 发货通知单）。
 > **应收单 `AR_receivable` 是另一套且方向相反**，收款单/付款单**没有三金额结构**。
-> 三套情況的完整字段名见 `field-reference.md` §十三。
+> 三套情況的完整字段名见 `references/shared/field-reference.md` §十三。
 
 **为什么必须三项一起给**：同一批单据，销售口与财务口关注的是**两个不同的数字**。
 只报价税合计，财务会拿它去对收入台账，必然对不上（多了一块税）；只报不含税，
@@ -98,7 +104,7 @@
 **税额不是凑数的第三项**，它同时是两个用途：
 
 1. **校验项**：`价税合计 = 不含税 + 税额` 必须成立（容差 ±0.02）。不成立就是取错了
-   字段或混了层次，见 `field-reference.md` §13.4 与 `mcp-result-contract.md` §3.4。
+   字段或混了层次，见 `references/shared/field-reference.md` §13.4 与 `references/shared/mcp-result-contract.md` §3.4。
 2. **税务口径**：用户问"交了多少税/税负多少"时直接取用，不用重查。
 
 #### 2.2.1 粒度：一律用行级字段
@@ -133,10 +139,10 @@
 
 | 单据类型 | 情况 | 怎么做 |
 |---|---|---|
-| `AR_receivable`（应收单） | **方向是反的**：不带后缀的才是本位币（`FALLAMOUNT` / `FNoTaxAmount` / `FTaxAmount`），带 `For` 的才是原币。`FAllAmount_LC` 在它上面直接 500 | 按 `field-reference.md` §13.2 的字段名 |
-| `AR_receiveBill` / `AP_PAYBILL`（收款单/付款单） | **无三金额结构**：不含税与税额恒为 0 | 只报总额（本位币），并声明不适用恒等式校验，见 §13.3 |
+| `AR_receivable`（应收单） | **方向是反的**：不带后缀的才是本位币（`FALLAMOUNT` / `FNoTaxAmount` / `FTaxAmount`），带 `For` 的才是原币。`FAllAmount_LC` 在它上面直接 500 | 按 `references/shared/field-reference.md` §13.2 的字段名 |
+| `AR_receiveBill` / `AP_PAYBILL`（收款单/付款单） | **无三金额结构**：不含税与税额恒为 0 | 只报表头总额（收款单 `FRECAMOUNT`、付款单 `FPAYAMOUNT`，均本位币），并声明不适用恒等式校验，见 §13.3 |
 
-完整矩阵（含原币、行级/表头级两套）在 `field-reference.md` §十三。
+完整矩阵（含原币、行级/表头级两套）在 `references/shared/field-reference.md` §十三。
 
 #### 2.2.5 净销售的三项金额也各自相减
 
@@ -153,7 +159,7 @@
 #### 2.2.6 🔴 汇总完必须核对，核对通过才能给用户
 
 **三项金额取到了 ≠ 算对了。** 汇总完成后、报给用户之前，必须跑完
-`mcp-result-contract.md` **§3.4** 的三项校验：
+`references/shared/mcp-result-contract.md` **§3.4** 的三项校验：
 
 | # | 校验 | 失败含义 |
 |---|---|---|
@@ -187,7 +193,7 @@
 > ⚠️ 早期文档里有一句「金额必须按 FBillNo 去重后求和」——那针对的是**表头级**金额字段
 > （`FBillAllAmount_LC`、`FBillTaxAmount_LC` 这类在每行重复出现的值）。行级字段
 > （`FAllAmount_LC` / `FAmount_LC` / `FTaxAmount_LC`）**不要去重**，否则会漏掉多行订单的其余行。
-> 层次判据与两套字段名见 `field-reference.md` §十三。
+> 层次判据与两套字段名见 `references/shared/field-reference.md` §十三。
 > 判断方法：`query_bill_json` 返回两行同一 `FBillNo`、两个不同的 `FQty` 和两个不同的
 > `FAllAmount_LC` → 就是行级，直接加。
 > 若两个 `FAllAmount_LC` 完全相同（且等于订单总额）→ 是表头级，必须去重。
@@ -197,8 +203,8 @@
 ## 三、销售类型：**统计数量/金额时必须排除换货订单**
 
 > 📌 **本节是「换货排除」规则的唯一定义处。** 其他文件（`SKILL.md` 规则 4、
-> `field-reference.md`、`account-facts.md`、`report-example.md`、
-> `reconciliation-workflow.md`）出现 `F_BGP_COMBO <> '2'` 时都是**引用**本节的
+> `references/shared/field-reference.md`、`references/shared/account-facts.md`、`references/workflows/report-example.md`、
+> `references/workflows/reconciliation-workflow.md`）出现 `F_BGP_COMBO <> '2'` 时都是**引用**本节的
 > 结论或记录本账套实测值；**口径有分歧时以本节为准**。
 
 ### 3.1 铁律
@@ -356,14 +362,14 @@ filter_string = "FDate >= '<起>' AND FDate < '<止>' AND FDocumentStatus = 'C'"
    在返回的字段里找：
    - 数量：名称含"数量"，且实体是表体（Entry）
    - 金额：名称含"价税合计"、"金额"、"税额"，且带本位币（_LC）；
-           没有 _LC 时确认币种口径，按 field-reference.md §十三 重判方向
+           没有 _LC 时确认币种口径，按 `references/shared/field-reference.md` §十三 重判方向
 
 3. 确认状态字段与枚举
    找 FDocumentStatus 的 Extends，确认"已审核"对应哪个值
 
 4. 确认退货的符号规则（关键！见 §五）
 
-5. 把确认结果写进 references/account-facts.md，之后复用
+5. 把确认结果写进 `references/shared/account-facts.md`，之后复用
 ```
 
 **如果上述任一步无法确认，必须停下来问用户**，说明"退货单据的表单/字段未确认，
@@ -387,7 +393,7 @@ filter_string = "FDate >= '<起>' AND FDate < '<止>' AND FDocumentStatus = 'C'"
 - 退货**只能做减法**，永远不要把退货金额/数量当成正向销售相加。
 - 三个数据源的**时间范围必须一致**，且都用各自的"业务日期"字段（不要一个用创建日期）。
 - 三个数据源的状态口径必须一致（都用已审核）。
-- 三个数据源都必须**分页拉完 / `exhausted: true`**（见 `clarification-rules.md` §2.1 完整性口径）。
+- 三个数据源都必须**分页拉完 / `exhausted: true`**（见 `references/shared/clarification-rules.md` §2.1 完整性口径）。
 
 ### 4.6 符号规则：本部署实测为**正数存储**
 
@@ -532,7 +538,7 @@ Agent：
 | **四级分类体系** | `FMaterialId.F_BGP_TEXT_BCN` / `_BCN2` / `_BCN3` / `_BCN4`（**在单据明细上可直接用**） | ✅ 已实测，见 §6.1.1 |
 | 物料名称/规格里含这个字符串 | `FMaterialId.FName like '%A1-UV%'` | 名称匹配，不是分类 |
 
-> 🔴 **先查 `account-facts.md` 的分类值字典，不要凭"看起来像产品代号"就下判断。**
+> 🔴 **先查 `references/shared/account-facts.md` 的分类值字典，不要凭"看起来像产品代号"就下判断。**
 >
 > 本部署实测（2026-12-06）：**`A1-UV` 是四级分类的值**，不是产品代号 ——
 > 完整链路 `手术产品 / 人工晶状体 / 非球面晶体 / A1-UV`。
@@ -541,7 +547,7 @@ Agent：
 >
 > 本部署的四级分类值里**既有形如 `A1-UV` 的编码**，也有形如 `导入头`、
 > `囊袋张力环` 的中文名，**无法从字面形态判断**。判断方法只有两种：
-> ① 查 `account-facts.md` 的分类值字典；② 实际查 `BD_MATERIAL` 验证。
+> ① 查 `references/shared/account-facts.md` 的分类值字典；② 实际查 `BD_MATERIAL` 验证。
 
 ### 6.1.1 四级分类的字段名（一律带 `FMaterialId.` 前缀）
 
@@ -563,7 +569,7 @@ Agent：
 > 裸名**不是「短写法」**，它走另一条解析路径，能不能用取决于 `FieldKeys` 里是否
 > 出现 `FMaterialId.*`；而且三级分类在两条路径下名字不同（裸名要
 > `F_BGP_TEXT_BCN_S0H3`，前缀要 `F_BGP_TEXT_BCN3`）。完整实测与原理见
-> `filter-string-forms.md` §五。
+> `references/shared/filter-string-forms.md` §五。
 >
 > ⚠️ 这些都是 `F_BGP_` 前缀的自定义字段，换部署后几乎一定不同。
 > 用 `query_metadata("BD_MATERIAL")` 按名称含「分类」筛一遍再确认。
@@ -575,13 +581,13 @@ Agent：
 `FMaterialId.FCategoryID` / `FMaterialId.F_BGP_TEXT_BCN*` 全部报
 `参数FilterString，第N行字段X不存在!`（MsgCode=11）。
 
-完整能力对照、运算符编码、选型决策与生效验证见 **`filter-string-forms.md`**。
+完整能力对照、运算符编码、选型决策与生效验证见 **`references/shared/filter-string-forms.md`**。
 
 ### 6.2 识别流程（四步，必须走完）
 
 **第一步：先查值字典，不要从字面形态推断**
 
-先查 `account-facts.md` 的「分类值字典」。**命中就直接用，不要重新推断**：
+先查 `references/shared/account-facts.md` 的「分类值字典」。**命中就直接用，不要重新推断**：
 
 ```
 若值在字典里 → 直接得到 (一级, 二级, 三级, 四级)，跳到第四步
@@ -603,7 +609,7 @@ Agent：
 **命中即停，不要跳级**：
 
 ```text
-① 值字典（account-facts.md）  → 命中，直接用，最省 token
+① 值字典（`references/shared/account-facts.md`）  → 命中，直接用，最省 token
 ② 四级分类 F_BGP_TEXT_BCN4  =
 ③ 三级分类 F_BGP_TEXT_BCN3  =
 ④ 二级分类 F_BGP_TEXT_BCN2  =
@@ -642,7 +648,7 @@ A1-UV       → 只在 BCN4 命中(471)，其余级别 0
 
 **每个语义层级的值在本部署只落在自己那一级**，所以逐级探测是可靠的。
 
-> ⚠️ **但有 8 个例外**（见 `account-facts.md` 的「跨级重名」表）：
+> ⚠️ **但有 8 个例外**（见 `references/shared/account-facts.md` 的「跨级重名」表）：
 > `医用冷敷贴`（二级+三级+四级）、`其他视力保健`（二级+三级）、
 > `动物晶体` / `动物粘弹剂` / `泪液分泌检测滤纸` / `硬性接触镜验配试纸` /
 > `预装多焦TORIC` / `预装扩景深TORIC`（三级+四级）。
@@ -739,22 +745,22 @@ query_bill_json(
 1. **`FilterString` 必须是字符串形式**（数组形式不支持自定义嵌套字段，见 §6.1.2）。
 2. **ERP 端必须已把分类关联到该单据**。未关联时症状就是
    `字段FMaterialId.F_BGP_TEXT_BCN4不存在!`；此时才退回
-   `material-attribute-join.md` 的两阶段方案。
+   `references/workflows/material-attribute-join.md` 的两阶段方案。
 
 判读提示：分类字段返回**空字符串**表示该行物料未维护该级分类，**不是**字段名错。
 字段名错的唯一判据是 500 + 「不存在」。
 
 ⚠️ 仍然**不要用 `IN (...)` 一次传几千个物料编号** —— 金蝶 API 会截断或超时。
 这条限制属于「按物料编号批量查」，与本节「直接按分类过滤」无关；后者由 ERP 侧
-执行，不受该限制影响。详见 `material-attribute-join.md`。
+执行，不受该限制影响。详见 `references/workflows/material-attribute-join.md`。
 
 ### 6.3 分类统计的硬约束
 
-1. **先查值字典**（`account-facts.md`）；没命中才走 §6.2.1 阶梯。
+1. **先查值字典**（`references/shared/account-facts.md`）；没命中才走 §6.2.1 阶梯。
 2. **严格按 四级 → 三级 → 二级 → 一级 顺序探测**，不要跳级直接查名称。
 3. **不要**把分类名当产品名去 `FName like` —— 只有 ⑥⑦ 两步回退时才可以，
    且必须在结论里声明“按规格型号/商品名称模糊匹配，不是分类口径”。
-4. **跨级重名时取并集**（见 `account-facts.md` 的「跨级重名」表）。
+4. **跨级重名时取并集**（见 `references/shared/account-facts.md` 的「跨级重名」表）。
 5. **分类名重名时**，必须用编码或父级分类进一步确认。
 6. 结果要说明“按哪个分类维度、哪一级、多少物料、多少单据行”。
 7. **统计数量/金额时必须同时排除换货订单**（`F_BGP_COMBO <> '2'`，见 §三）。
@@ -818,18 +824,18 @@ Lookup 字段（组织、部门、客户、业务员等）的字段名**不遵�
 | 销售员 | `FSalerId.FNumber` | ~~`FSalesId`~~、`FSaleDeptId` |
 | 客户 | `FCustId.FName`（销售订单） | ~~`FCustomerID`~~（那是 `SAL_OUTSTOCK` 的） |
 
-完整跨表单字段差异与静默失败形态见 **`field-reference.md` §十一、§十二**。
+完整跨表单字段差异与静默失败形态见 **`references/shared/field-reference.md` §十一、§十二**。
 
 ## 九、与其他文件的分工
 
 | 关注点 | 去哪 |
 |---|---|
-| 何时必须先问用户 | `clarification-rules.md` |
-| 字段是否真实存在、禁用字段清单、Lookup 陷阱 | `field-reference.md` |
-| **`FilterString` 字符串 vs 数组形式** | **`filter-string-forms.md`** |
-| 组织简称 → 全称、持股性质、业务板块 | `org-structure.md` |
-| 跨表取物料属性（仅在单据未关联分类时） | `material-attribute-join.md` |
-| 导出成 CSV / 透视 / Excel 的配方 | `export-and-pivot-workflow.md` |
-| 跨度选型 / 分片 / 完整性校验 | `large-query-strategy.md` |
-| 返回值形状 / 错误信封 / 完整性判据 | `mcp-result-contract.md`、`common-errors.md` |
-| 结果块该写什么、文件怎么交付 | `delivery-rules.md` |
+| 何时必须先问用户 | `references/shared/clarification-rules.md` |
+| 字段是否真实存在、禁用字段清单、Lookup 陷阱 | `references/shared/field-reference.md` |
+| **`FilterString` 字符串 vs 数组形式** | **`references/shared/filter-string-forms.md`** |
+| 组织简称 → 全称、持股性质、业务板块 | `references/rules/org-structure.md` |
+| 跨表取物料属性（仅在单据未关联分类时） | `references/workflows/material-attribute-join.md` |
+| 导出成 CSV / 透视 / Excel 的配方 | `references/workflows/export-and-pivot-workflow.md` |
+| 跨度选型 / 分片 / 完整性校验 | `references/shared/large-query-strategy.md` |
+| 返回值形状 / 错误信封 / 完整性判据 | `references/shared/mcp-result-contract.md`、`references/shared/common-errors.md` |
+| 结果块该写什么、文件怎么交付 | `references/shared/delivery-rules.md` |

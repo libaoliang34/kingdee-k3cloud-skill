@@ -1,4 +1,4 @@
-.PHONY: build lint check
+.PHONY: build lint check refs
 
 build:
 	./scripts/package_skill.sh
@@ -8,3 +8,9 @@ lint:
 
 check:
 	python3 -c "import json, os, re; d=json.load(open('registry.json')); assert os.path.isdir(d['path']), f\"path not found: {d['path']}\"; assert re.match(r'^\d+\.\d+\.\d+$$', d['version']), f\"bad version: {d['version']}\"; print('registry.json OK')"
+
+refs:
+	python3 scripts/check_references.py
+
+# 发布前完整校验：注册表 + 引用路径 + 分发包内容
+verify: check refs build
