@@ -140,6 +140,53 @@
 `元数据中标识为FID的字段不存在`。主键可以从 `references/objects/basedata.md` 的实体
 表名推断（`T_BD_MATERIAL` → `FMATERIALID`）。
 
+**同一列主键也是 `order_string` 的排序键。** `key_field` 与 `<主键> ASC` 是同一个
+元数据事实的两个用途：数行数、定顺序。所以「这张单的主键是什么」一次查清，两处都能用，
+见 §六之二。
+
+## 六之二、主键（`PK`）的三个用途
+
+元数据「主外键」段给每个实体声明一个 `PK` 列名。它是导出里**唯一可靠的主键来源** ——
+`FID` / `FEntryID` 这些键出现在 `PK` 里，但**不在「字段」清单里**（`FID` 只在 19/1372
+个对象的字段表里出现），所以：
+
+| 用途 | 参数 | 写错的后果 |
+|---|---|---|
+| 数行数 | `count_bill(key_field="FMATERIALID")` | `元数据中标识为FID的字段不存在`（500，看得见） |
+| 排序 | `order_string="FMATERIALID ASC"` | `列名 'FID' 无效`（**外层是 `Result`，没有 `rows`**，容易误判成 0 行） |
+| 翻页去重 | 代码里按主键分组 | 键选错 → 分组粒度不对 |
+
+**主键分布**（本账套 1342 个对象，按单据头实体统计）：
+
+| `PK` | 对象数 | 典型对象 |
+|---|---|---|
+| `FID` | 993 | 应收单、应付单、收付款单、生产订单、核销单… |
+| `FENTRYID` | 32 | 以单据体为主的对象 |
+| `FRPTID` / `FITEMID` / `FSCHEMEID` | 19 / 12 / 11 | 报表、基础资料、方案类 |
+| `FVOUCHERID` | 7 | 凭证 `GL_VOUCHER` |
+| `FDETAILID` / `FORGID` / `FTRANID` | 6 / 6 / 6 | 明细表、组织、交易 |
+| （无 `PK`） | 93 | 视图与联表（`V_*`），排序键需现场确认 |
+
+**基础资料的主键各不相同，绝不能套 `FID`：**
+
+| 对象 | 主键 | `order_string` |
+|---|---|---|
+| 物料 `BD_MATERIAL` | `FMATERIALID` | `FMATERIALID ASC` |
+| 客户 `BD_Customer` | `FCUSTID` | `FCUSTID ASC` |
+| 供应商 `BD_Supplier` | `FSUPPLIERID` | `FSUPPLIERID ASC` |
+| 组织机构 `ORG_Organizations` | `FORGID` | `FORGID ASC` |
+| 部门 `BD_Department` | `FDEPTID` | `FDEPTID ASC` |
+| 资产卡片 `FA_Card` | `FALTERID` | `FALTERID ASC` |
+| 凭证 `GL_VOUCHER` | `FVOUCHERID` | `FVOUCHERID ASC` |
+
+> **单据体主键**（`FENTRYID`）只在该单表的**行数超单页**时才需要拼进排序串
+> （`"FID ASC, FEntryID ASC"`）。日常查询用单据头主键即可 —— 加表体键会让每行各自
+> 成序，反而打乱单头字段的阅读顺序。
+
+逐对象的 `PK` 写在 `references/objects/fields/<form_id>.md` 每个实体的小节标题下，
+汇总在 `references/objects/index.md` 的「排序键」列。排序的选择规则与实测证据见
+`references/shared/large-query-strategy.md` §3.4。
+
 ## 七、和 `references/objects/` 的分工
 
 | 想知道 | 看哪里 |

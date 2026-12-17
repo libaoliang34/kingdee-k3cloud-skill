@@ -1,7 +1,7 @@
-# 大数据量查询策略（跨度 → 工具 → 完整性校验）
+# 大数据量查询策略（跨度 → 工具 → 排序 → 完整性校验）
 
 > **本文件负责：** 按时间跨度选哪个工具、`page_size` / `max_rows` / `chunk` 怎么设、
-> 以及**导出后拿什么判据确认数据完整**。
+> **`order_string` 该填什么**，以及**导出后拿什么判据确认数据完整**。
 >
 > **本文件不负责：** 返回值具体形状（→ `references/shared/mcp-result-contract.md`）、字段名
 > （→ `references/shared/field-reference.md`）、业务口径（→ `references/rules/sales-business-rules.md`）。
@@ -37,24 +37,25 @@
 数据**，用 `query_bill_range(chunk="week")` 按日期分片：
 
 - 片与片**日期不相交**，同一单据不会跨片出现 → 片间不需要去重；
-- 服务端**没有任何默认排序**（`OrderString` 恒为空），翻页靠 `StartRow` + `Limit`。
+- **片内仍然翻页**，所以还是要传 `order_string`（见 §3.4）。分片只解决「片间」，
+  不解决「片内 OFFSET 重行/漏行」。
 
 > ✅ **为什么 range 比 to_file 可靠**：日期分片让片与片**不相交**——同一张单据不会
 > 一半落在这一片、一半落在下一片，所以片间既不会重复也不会漏。`query_bill_to_file`
 > 是整段一条序列 `StartRow` 翻页，没有排序时一旦出现跨页错位，**漏掉的行事后无法
 > 恢复**（去重只能修"重复"）。
 >
-> ⚠️ **剩余风险：片内没有 `ORDER BY`。** `query_bill_range` 每片仍是
-> `StartRow` + `Limit` 翻页，服务端不保证同值行的跨页顺序。极端情况下某一行可能
-> 在相邻两页各出现一次、或整行被跳过。这个风险与 `page_size` 大小无**因果**关系
-> （v1.9.0 已修正"短页误判终止"，偏移按实得行数推进），所以不能靠调 `page_size`
-> 消除。
+> ⚠️ **片内顺序也不稳，别把分片当成排序的替代。** `query_bill_range` 每片仍是
+> `StartRow` + `Limit` 翻页；**不传 `order_string` 时**服务端不保证同值行的跨页
+> 顺序，某一行可能在相邻两页各出现一次、或整行被跳过。这个风险与 `page_size` 大小
+> 无**因果**关系，不能靠调 `page_size` 消除 —— **要靠传 `order_string`**（§3.4）。
 >
 > 对策按代价从低到高：
 >
-> 1. **导出后按 `references/shared/mcp-result-contract.md` §三 的判据做校验**（最实用）；
-> 2. 与 `references/shared/account-facts.md` 的**定案基线**对账（行数 / 单数 / 数量 / 金额 / SKU 数）；
-> 3. 需要严格有序时，在代码里按 `FBillNo` + 行内容排序后再比对。
+> 1. **传 `order_string`**（`<主键> ASC`）—— 从源头消除，成本最低；
+> 2. **导出后按 `references/shared/mcp-result-contract.md` §三 的判据做校验**；
+> 3. 与 `references/shared/account-facts.md` 的**定案基线**对账（行数 / 单数 /
+>    数量 / 金额 / SKU 数）。
 
 ```python
 result = query_bill_range(
@@ -75,7 +76,7 @@ result = query_bill_range(
 - 业务过滤写进 **`extra_filter`**（不是 `filter_string`）；服务端以
   `(extra_filter) AND <日期条件>` 拼接。
 - `output_path` 只填**纯文件名**（见 `references/workflows/export-and-pivot-workflow.md` Step 0）。
-- `query_bill_range` **没有** `format` / `order_string` / `max_rows` 参数；落盘永远是
+- `query_bill_range` **没有** `format` / `max_rows` 参数（有 `order_string`，见 §3.4）；落盘永远是
   ndjson，行数上限是服务端硬编码的 **500,000 / 片**。
 - 留空 `output_path` = 内联返回，此时受 20,000 行/片、50,000 行总量、400 片三道闸门
   约束（见 `references/shared/mcp-result-contract.md` §一），超了就是**数据不完整**。
@@ -112,10 +113,9 @@ result = query_bill_range(
   缩小过滤条件，绝不按月分片累加。
 - **展开行膨胀**：过滤串含表体字段时，`count_bill` 的基数行数 × 行/单 = 实际导出
   行数。规划容量用放大后的估算，不要用 `estimated_rows` 直接当导出行数。
-- **`query_bill_to_file` / `query_bill_range` 都没有 `order_string` 参数。**
-  签名里只有 `form_id, field_keys, filter_string, output_path, format, page_size,
-  max_rows`（`range` 则是 `extra_filter` + 日期三参）。想让结果有序，只能取回后
-  在代码里排。
+- **`query_bill_to_file` / `query_bill_range` 都接受 `order_string`**（MCP ≥ 2.0.1，
+  2026-12-16 起）。**默认值仍是空串 = 不排序**，所以不传就还是原来那个会重行/漏行
+  的行为。想稳住翻页必须显式传，见 §3.4。
 - **调大 `page_size` 不会消除分页。** 即使 `page_size` 大于总行数，服务端也不会单次
   取完，`StartRow` 仍会推进。别指望「一次请求 = 无 OFFSET」这条出路。
 - **`FSeq` 类分录序号在多数部署取不到**（写进 `field_keys` 报
@@ -124,6 +124,89 @@ result = query_bill_range(
 
 > 以上是**服务端行为**，不是某个部署的数据特征 —— 所以它们在这里，不在
 > `references/shared/account-facts.md`。实例笔记只记「本部署数值」（基线、ID 大小写、字典）。
+
+### 3.4 排序键：每次翻页/导出都要传
+
+`StartRow` 翻页等价 SQL `OFFSET`；**没有 `ORDER BY` 时服务端不保证跨请求顺序一致**，
+于是第 2 页可能与第 1 页重叠、同时另一行被整页跳过。行数还对得上，去重也发现不了。
+
+**哪些工具收 `order_string`：**
+
+| 工具 | 收 `order_string` | 说明 |
+|---|---|---|
+| `query_bill` / `query_bill_json` | ✅ | 单页查询，`top_count` 内一般不需翻页 |
+| `query_bill_all` | ✅ | 自动翻页，**必传** |
+| `query_bill_to_file` | ✅ | 自动翻页 + 落盘，**必传** |
+| `query_bill_range` | ✅ | 每个分片内部仍翻页，**必传** |
+| `count_bill` | ❌ | 只数行数，不翻页 |
+
+**填什么：该单据的主键 + 空格 + `ASC`。**
+
+主键从元数据「主外键」段的 `PK` 列名取，**它就是 `count_bill` 的 `key_field`**：
+
+| 单据 | 主键 | 推荐 `order_string` |
+|---|---|---|
+| 绝大多数单据（应收/应付/收付款/生产订单/核销…） | `FID` | `FID ASC` |
+| 物料 `BD_MATERIAL` | `FMATERIALID` | `FMATERIALID ASC` |
+| 客户 `BD_Customer` | `FCUSTID` | `FCUSTID ASC` |
+| 供应商 `BD_Supplier` | `FSUPPLIERID` | `FSUPPLIERID ASC` |
+| 组织机构 `ORG_Organizations` | `FORGID` | `FORGID ASC` |
+| 部门 `BD_Department` | `FDEPTID` | `FDEPTID ASC` |
+| 凭证 `GL_VOUCHER` | `FVOUCHERID` | `FVOUCHERID ASC` |
+| 资产卡片 `FA_Card` | `FALTERID` | `FALTERID ASC` |
+
+> **本账套逐对象的主键在 `references/objects/index.md` 的「排序键」列**（以及
+> `objects/<域>.md` 的「对象一览」）。上面只是最常查的几个；其余对象按表查，不要套 `FID`。
+
+**主键是元数据声明，不等于物理列。** 实测（2026-12-17，30 个随机对象）：
+16/17 个排序键直接可用，**`BD_OPERATORGROUP` 的元数据 `PK` 是 `FOPERATORGROUPID`，
+但实际列里没有它** —— 返回 `列名 'FOPERATORGROUPID' 无效`。这类偏差只在真跑时暴露，
+所以：
+
+- 排序键**第一次用在某张单上**时，先 `top_count=1` 探一次；报 `列名无效` 就换
+  `FID` 或该对象 `FNumber`/`FID` 再试。
+- 探通之后把结论写进 `references/shared/account-facts.md`，一次确认长期复用。
+
+**🔴 写错排序键不会报「排序键错」，而是整条查询失败。** 实测（2026-12-17，本账套）：
+
+```text
+order_string="FNOSUCHFIELD ASC"      → {"Result": {"ResponseStatus": {"ErrorCode": 500,
+                                        "Errors": [{"Message": "列名 'FNOSUCHFIELD' 无效。"}]}}}
+BD_MATERIAL + order_string="FID ASC" → 列名 'FID' 无效。
+```
+
+注意外层是 **`Result`** 而**不是** `rows`：只看 `rows` 的代码/判断会把它当成
+「查不到数据」，于是把一个 500 报成 0 行。**`row_count: 0` 时必须先确认排序键没写错。**
+
+> 另一个容易混淆的失败长得很像：`标识为"X"的业务对象不存在` 是 **`form_id` 写错**，
+> `名称为"资金管理"的模块/子系统未购买` 是该账套**没买这个模块**，
+> `元数据中标识为FNumber的字段不存在` 是 **`field_keys` 里写了该单没有的键**。
+> 三者都不是排序键问题 —— 别去改 `order_string`。
+
+**方向与大小写：**
+
+- `ASC` / `DESC` 都支持；小写 `asc` 也生效。
+- **但方向写错（`FID UP`）同样返回 `Result` 错误**，不会静默降级。
+- 多键排序可用：`"FDATE ASC, FID ASC"`（实测生效）。**最后一个键必须是主键**，
+  否则同日期的行之间仍不稳定。
+
+**怎么选：**
+
+| 场景 | 建议 |
+|---|---|
+| 普通单据查询 / 导出 | 主键 `ASC`（`FID ASC`）。最省事且一定稳定 |
+| 时间序报表（日报、趋势） | `"<日期键> ASC, <主键> ASC"` —— 日期键是该单自己的拼法 |
+| 只要最新几条 | 主键 `DESC`，或日期键 `DESC` + 主键 `DESC` |
+| 表体行数可能超单页（单月明细 > `page_size`） | 加表体主键：`"FID ASC, FEntryID ASC"`（字段名按该单据体实体的主键，常见 `FEntryID`） |
+
+> **不要指望 `FSeq`**（分录序号）：多数部署取不到它，见 §3.3。
+
+**验证排序真的生效**（一次调用，30 秒）：
+
+```text
+同一过滤条件连查两页（start_row=0 与 start_row=<上一页行数>，same order_string），
+两页的行键集合不应相交。相交就说明排序没生效（键写错了，或没传）。
+```
 
 ---
 

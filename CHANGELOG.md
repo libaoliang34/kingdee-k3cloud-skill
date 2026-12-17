@@ -5,6 +5,60 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.22.0] - 2026-12-17
+
+### Added — 排序键 skills：每张单据推荐 `order_string`
+
+`StartRow` 翻页等价 SQL `OFFSET`。**不传 `order_string` 时服务端不保证跨请求顺序**，
+第 2 页可能与第 1 页重叠、同时另一行被整页跳过 —— 而行数还对得上，去重也发现不了。
+这正是本技能历史上记过的「导出 14,657 行但汇总差 263 片」的根因。
+
+MCP 2.0.1（2026-12-16）给 `query_bill_to_file` / `query_bill_range` 补上了
+`order_string`，但**默认仍是空串**，所以不传就还是旧行为。本版把「该传什么」做成
+可查的表：
+
+- `objects/index.md` 新增**「排序键」列**（全账套 823 个对象有主键可直接填）；
+- `objects/<域>.md` 的「对象一览」与常查对象小节同样标出排序键；
+- `objects/fields/<form_id>.md` 顶部写明该对象的 `order_string`，每个实体小节标出主键；
+- `shared/large-query-strategy.md` 新增 **§3.4 排序键**：哪些工具收、填什么、多键与
+  方向、表体级排序、验证方法；
+- `shared/object-model.md` 新增 **§六之二 主键的三个用途**（`key_field` / `order_string` /
+  翻页去重是同一个元数据事实）；
+- `SKILL.md` 规则 5 新增第 6 条硬规则，Procedure 第 4/5 步与 Verification 各加一条。
+
+### Fixed — 三处「服务端没有 order_string 参数」的过期断言
+
+1. `large-query-strategy.md` §3.1「`OrderString` 恒为空」与 §3.3「两者都没有
+   `order_string` 参数」——MCP 2.0.1 起已不成立；
+2. `account-facts.md` #22「落盘导出无法控制行序；服务端没有该参数」；
+3. `export-and-pivot-workflow.md`「`query_bill_to_file`（无排序）」。
+
+保留原判断的**结论**（分片仍是汇总首选），只改「不能排序」这部分事实。
+
+### Measured — 主键分布与实测结论
+
+元数据「主外键」段的 `PK` 是本账套唯一可靠的主键来源。1342 个对象的头实体主键分布：
+`FID` 993 · `FENTRYID` 32 · `FRPTID` 19 · `FITEMID` 12 · `FSCHEMEID` 11 ·
+`FVOUCHERID` 7 · `FMATERIALID`/`FCUSTID`/`FSUPPLIERID`/`FORGID`/`FDEPTID`/`FALTERID`
+各数个 · **93 个对象无 `PK`**（视图与联表）。
+
+**实测（2026-12-17，向本账套真实下发 30 个随机对象）：**
+
+- 16/17 个排序键直接可用；`BD_OPERATORGROUP` 的元数据 `PK`（`FOPERATORGROUPID`）
+  **在实际列里不存在** —— 证明「元数据声明 ≠ 物理列」，已在文档里要求首次使用先探一次；
+- `FID ASC` 前两页行键集合无交集；`FID DESC` / 小写 `asc` / 多键 `FDATE ASC, FID ASC`
+  均生效；
+- 列名写错（`FNOSUCHFIELD`）与 `BD_MATERIAL` 上写 `FID` 都返回
+  `列名 'X' 无效`，且**外层是 `Result`、没有 `rows`** —— 只看 `rows` 会误判成「0 行」；
+- 反例校准：`ER_ExpenseReimb` 在本账套也不存在（`form_id` 与表名不同源），
+  `AR_MATCK` 无 `FBillNo`。这两条与排序无关，记录以免误判。
+
+### Documented — 三类失败的错误原文对照
+
+`列名无效` / `业务对象不存在` / `元数据中标识为X的字段不存在` / `模块未购买` 四者
+成因不同，都不该去改 `order_string` 以外的参数。已写入
+`shared/large-query-strategy.md` §3.4 与 `account-facts.md`。
+
 ## [1.21.0] - 2026-12-17
 
 ### Added — 对象字典下沉到字段级：`form_id` → 实体 → 字段
@@ -869,6 +923,7 @@ no narrating tool calls the user can see ← 压制"调用前说明"
 - `references/periodic-report-workflow.md`, `customization-guide.md`
 - GitHub Actions release workflow: packages `.skill` file on tag push
 
+[1.22.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.20.0...v1.21.0
 [1.20.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.19.0...v1.20.0
 [1.16.0]: https://github.com/libaoliang34/kingdee-k3cloud-skill/compare/v1.15.0...v1.16.0

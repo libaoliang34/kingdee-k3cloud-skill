@@ -105,7 +105,7 @@ def parse_export(path: Path) -> list[dict]:
 
 
 def _parse_entity(name: str, body: str) -> dict:
-    ent = {"name": name, "table": "", "orm": "", "fields": []}
+    ent = {"name": name, "table": "", "orm": "", "pk": "", "fields": []}
     blocks = re.split(r"<h5>(.*?)</h5>", body, flags=re.S)
     for j in range(1, len(blocks), 2):
         head, chunk = clean(blocks[j]), blocks[j + 1]
@@ -116,6 +116,15 @@ def _parse_entity(name: str, body: str) -> dict:
             for row in rows:
                 if len(row) >= 3 and row[0] != "表名称":
                     ent.update(table=row[0], orm=row[2])
+        elif head == "主外键":
+            # 主键列名是**排序键的唯一可靠来源**：`OrderString` 里写错列名不报错，
+            # 而是返回 `{"Result": {"ResponseStatus": ...}}`（列名 'X' 无效），
+            # 外层没有 rows —— 只看 rows 的代码会当成「没数据」。
+            # 硬编码 FID 在基础资料上必错：BD_MATERIAL 的主键是 FMATERIALID。
+            for row in rows[1:]:
+                if len(row) >= 3 and row[1] == "PK":
+                    ent["pk"] = row[2]
+                    break
         elif head == "字段":
             for row in rows[1:]:
                 if len(row) >= 5 and not row[0].startswith("标题"):
@@ -280,12 +289,32 @@ def shape(form: dict) -> dict | None:
         "table": head["table"],
         "form_id": candidate_form_id(head["table"]),
         "orm": head.get("orm", ""),
+        "pk": head.get("pk", ""),
+        "entry_pk": next((e.get("pk", "") for e in ents[1:] if e.get("pk")), ""),
         "date": key_of(head_keys, DATE_KEYS),
         "status": key_of(head_keys, STATUS_KEYS),
         "entities": ents,
         "nfields": len(keys),
         "nhead": len(head_keys),
     }
+
+
+def order_string_of(rec: dict) -> str:
+    """推荐给 `order_string` 的排序串；无法确定时返回空串。
+
+    **只到主键为止**（`<主键> ASC`），不拼表体主键：
+    - 主键在导出里唯一的可靠来源是「主外键」段的 `PK` 列名，它就是元数据
+      `PkFieldName`，也正是 `count_bill` 的 `key_field`；
+    - 表体级三级键（`+ FEntryID`）只在**表体行数超单页**时才需要，而它会让每条
+      明细行各自成序、单头字段的阅读顺序反而变乱；等真的遇到表体翻页错位再加。
+
+    实测（2026-12，AR_RECEIVABLE）：`FID ASC` 翻页前后页无重叠；`FID DESC` 生效；
+    `FNOSUCHFIELD ASC` 与 `BD_MATERIAL` 上的 `FID ASC` 都返回
+    `列名 'X' 无效`（外层是 `Result`，没有 `rows`）。所以这个串写错**不会报错**，
+    只会让结果整体变成「查不到」。
+    """
+    pk = rec.get("pk", "")
+    return f"{pk} ASC" if pk else ""
 
 
 def tier_of(rec: dict) -> str:
@@ -325,6 +354,9 @@ def render_field_file(rec: dict) -> str:
         meta.append(f"> 状态键 `{rec['status']}`")
     if rec["kind"] == "单据":
         meta.append("> 单据编号键 `FBillNo`")
+    order = order_string_of(rec)
+    if order:
+        meta.append(f"> **排序键 `{order}`** —— 翻页/导出时传给 `order_string`")
     head = FIELD_INTRO.format(
         name=rec["name"],
         form_id=rec["form_id"],
@@ -340,8 +372,12 @@ def render_field_file(rec: dict) -> str:
         skipped = len(ent["fields"]) - len(usable)
         out.append(f"## {idx}. {ent['name']}")
         out.append("")
-        out.append(f"实体表 `{ent['table']}` · {len(usable)} 个可用字段"
-                   + (f"（另有 {skipped} 个系统记账字段未列出）" if skipped else ""))
+        pk = ent.get("pk", "")
+        out.append(
+            f"实体表 `{ent['table']}` · {len(usable)} 个可用字段"
+            + (f"（另有 {skipped} 个系统记账字段未列出）" if skipped else "")
+            + (f" · 主键 `{pk}`" if pk else "")
+        )
         out.append("")
         if not usable:
             out.append("（本实体只有系统记账字段，见 `objects/README.md`。）")
@@ -400,13 +436,14 @@ def render_domain(stem: str, items: list[dict], total: int) -> str:
         "",
         "## 对象一览",
         "",
-        "| 对象 | `form_id` 候选 | 类型 | 日期 | 状态 | 字段数 |",
-        "|---|---|---|---|---|---|",
+        "| 对象 | `form_id` 候选 | 类型 | 日期 | 状态 | 排序键 | 字段数 |",
+        "|---|---|---|---|---|---|---|",
     ]
     for r in items:
         out.append(
             f"| {r['name']} | `{r['form_id']}` | {r['kind']} | "
-            f"{r['date'] or '—'} | {r['status'] or '—'} | {r['nfields']} |"
+            f"{r['date'] or '—'} | {r['status'] or '—'} | "
+            f"{order_string_of(r) or '—'} | {r['nfields']} |"
         )
 
     if hot:
@@ -419,6 +456,8 @@ def render_domain(stem: str, items: list[dict], total: int) -> str:
                 meta.append(f"日期 `{rec['date']}`")
             if rec["status"]:
                 meta.append(f"状态 `{rec['status']}`")
+            if order_string_of(rec):
+                meta.append(f"排序键 `{order_string_of(rec)}`")
             if rec["kind"] == "单据":
                 meta.append("编号 `FBillNo`")
             meta.append(f"字段 `objects/fields/{rec['fname']}.md`")
@@ -481,12 +520,19 @@ def render_index(recs: list[dict], domains: dict[str, list[dict]]) -> str:
         "两者是独立的轴，不能从一个推另一个。"
     )
     out.append("")
-    out.append("| 对象 | `form_id` 候选 | 实体表 | 类型 | 日期 | 状态 | 字段数 | 业务域 |")
-    out.append("|---|---|---|---|---|---|---|---|")
+    n_order = sum(1 for r in recs if order_string_of(r))
+    out.append(
+        f"排序键：{n_order} 个对象有主键（可直接填 `order_string`），"
+        f"{len(recs) - n_order} 个没有（视图或导出未声明主键，需实测）。"
+    )
+    out.append("")
+    out.append("| 对象 | `form_id` 候选 | 实体表 | 类型 | 日期 | 状态 | 排序键 | 字段数 | 业务域 |")
+    out.append("|---|---|---|---|---|---|---|---|---|")
     for r in sorted(recs, key=lambda r: (r["domain"], r["name"])):
         out.append(
             f"| {r['name']} | `{r['form_id']}` | `{r['table']}` | {r['kind']} | "
-            f"{r['date'] or '—'} | {r['status'] or '—'} | {r['nfields']} | "
+            f"{r['date'] or '—'} | {r['status'] or '—'} | "
+            f"{order_string_of(r) or '—'} | {r['nfields']} | "
             f"[{r['domain']}]({r['domain']}.md) |"
         )
     return "\n".join(out) + "\n"
@@ -527,9 +573,40 @@ objects/index.md              中文名 → form_id 候选 / 表 / 日期状态�
 
 | 文件 | 内容 | 什么时候打开 |
 |---|---|---|
-| `index.md` | 全部对象的 中文名 ↔ `form_id` ↔ 表 ↔ 日期/状态键 | **不知道 `form_id` 时** |
+| `index.md` | 全部对象的 中文名 ↔ `form_id` ↔ 表 ↔ 日期/状态键 ↔ **排序键** | **不知道 `form_id` 时** |
 | `<domain>.md` | 本域对象；常查对象列出实体表与常用键；字段清单链接 | 知道大概在哪个模块 |
-| `fields/<form_id>.md` | 该对象**全部**字段（含单据体、子单据体），逐字段 标识/标题/类型 | **要写 `field_keys` 或 `filter_string` 时** |
+| `fields/<form_id>.md` | 该对象**全部**字段（含单据体、子单据体），逐字段 标识/标题/类型；每个实体标出主键 | **要写 `field_keys` / `filter_string` / `order_string` 时** |
+
+## 排序键（`order_string`）
+
+`StartRow` 翻页等价 SQL `OFFSET`，**不传 `order_string` 时服务端不保证跨请求顺序**，
+第 2 页可能与第 1 页重叠、同时另一行被跳过 —— 而行数还对得上，去重也发现不了。
+所以 `query_bill_all` / `query_bill_to_file` / `query_bill_range` 都要传。
+
+**填法：该单据主键 + 空格 + `ASC`。** 主键来自元数据「主外键」段的 `PK` 列：
+
+| 对象 | `order_string` |
+|---|---|
+| 绝大多数单据（应收/应付/收付款/生产订单…） | `FID ASC` |
+| 物料 `BD_MATERIAL` | `FMATERIALID ASC` |
+| 客户 `BD_Customer` / 供应商 `BD_Supplier` | `FCUSTID ASC` / `FSUPPLIERID ASC` |
+| 组织 `ORG_Organizations` / 部门 `BD_Department` | `FORGID ASC` / `FDEPTID ASC` |
+| 凭证 `GL_VOUCHER` / 资产卡片 `FA_Card` | `FVOUCHERID ASC` / `FALTERID ASC` |
+
+其余对象查 `index.md` 的「排序键」列 —— **不要一律套 `FID`**：基础资料的主键各不相同。
+
+> 🔴 **写错排序键不报「排序键错」，而是整条查询失败**：返回
+> `{"Result": {"ResponseStatus": {"Errors": [{"Message": "列名 'X' 无效。"}]}}}`，
+> **外层没有 `rows`**。只看 `rows` 的判断会把它当成「0 行」。
+> `row_count: 0` 时先核排序键，再怀疑没数据。
+>
+> **主键是元数据声明，不等于物理列。** 实测 30 个随机对象，16/17 的排序键直接可用，
+> 但 `BD_OPERATORGROUP` 的元数据 `PK`（`FOPERATORGROUPID`）在实际列里不存在。
+> 第一次在某张单上用排序键时先 `top_count=1` 探一次；报「列名无效」就换 `FID` 再试，
+> 并把结论记进 `../shared/account-facts.md`。
+
+完整规则（多键排序、方向、表体级排序、验证方法）见
+`../shared/large-query-strategy.md` §3.4。
 
 **明细信息在单据体实体里。** 单据头是第 1 个实体，之后每个实体是一张表：
 单据体（明细行）、子单据体、多行文本表……过滤条件用单据统计时通常要打到单据体

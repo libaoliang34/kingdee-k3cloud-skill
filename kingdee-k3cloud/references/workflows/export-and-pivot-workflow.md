@@ -37,7 +37,7 @@
     导原始明细给用户看，不聚合。跨度一个月、一个季度还是一整年都是**一次调用，
     不按时间拆片**。
   - **透视/汇总（Step 3）→ `query_bill_range(chunk="week")`**，汇总类查询不要用
-    `query_bill_to_file`（无排序，翻页可能重行漏行）。它只写 ndjson，把文件取回本地
+    `query_bill_to_file`（**必须传 `order_string`**，否则翻页可能重行漏行）。它只写 ndjson，把文件取回本地
     再转 csv。
   - 业务过滤：`query_bill_to_file` 用 `filter_string`；`query_bill_range` 只能用
     `extra_filter`（没有 `filter_string` 参数，传错条件会被静默忽略）。

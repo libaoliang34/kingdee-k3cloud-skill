@@ -10,7 +10,8 @@ A Skill for Kingdee K3Cloud ERP, for any Skill-capable AI agent (**Hermes Agent*
 
 **Core value:**
 - **Fewer failed calls**: ships with verified field names and field-level traps (`references/shared/field-reference.md`), avoiding K3Cloud 500 errors from guessed field names
-- **Object dictionary (three-level drill-down)**: `objects/index.md` maps a Chinese form name to its `form_id`; `objects/<domain>.md` shows the entity structure; `objects/fields/<form_id>.md` lists **every field of that form, line items included**. K3Cloud mixes `FDate` and `FDATE` in the same account, and guessing wrong is a 500
+- **Object dictionary (three-level drill-down)**: `objects/index.md` maps a Chinese form name to its `form_id` **and sort key**; `objects/<domain>.md` shows the entity structure; `objects/fields/<form_id>.md` lists **every field of that form, line items included**. K3Cloud mixes `FDate` and `FDATE` in the same account, and guessing wrong is a 500
+- **A sort key per form**: paging and export must pass `order_string`, otherwise `OFFSET` paging duplicates and skips rows while row counts still reconcile. The primary key is derived per form (物料 is `FMATERIALID ASC`, not `FID ASC`) — copy it
 - **Encodes your own customizations**: every K3Cloud deployment has different custom fields (`F_` prefix) and business processes — `references/shared/object-model.md` teaches the agent to discover your actual field structure via `query_metadata` and turn it into reusable knowledge, instead of hardcoding one company's fields
 - **Ready-made workflows**: optimal query paths for daily reports, customer lookups, sales/inventory analysis, order tracking, and more are already built in
 
@@ -148,6 +149,9 @@ organization/customer/date, `## 2. 单据体` holds material/quantity/price/amou
 **the line items**. Which level a key belongs to is then a matter of reading the section
 heading, not memorising `_H` / `_D` suffix conventions (real deployments have plenty of
 counter-examples).
+
+Each entity section also prints its **primary key**, which serves three purposes:
+`count_bill`'s `key_field`, the `order_string` sort key, and paging dedup in code.
 
 ## Covered Scenarios
 

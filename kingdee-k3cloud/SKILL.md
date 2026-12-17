@@ -1,6 +1,6 @@
 ---
 name: kingdee-k3cloud
-version: 1.21.0
+version: 1.22.0
 author: libaoliang, Hermes Agent
 license: Apache-2.0
 platforms: [linux, macos, windows]
@@ -317,9 +317,9 @@ workflow recipes that the tool schema alone does not.
 2. **汇总类查询（净销售、按物料/客户/部门分组、月度汇总）一律用
    `query_bill_range(chunk="week")`**，业务条件写进 `extra_filter`。一个单据 + 一个
    时间范围 = 一次调用，整季整年都不拆。
-3. **`query_bill_to_file` 只用于"不聚合的明细列表 / 逐单对账 / 必须 csv"**，不用它做
-   汇总。两者都没有排序参数，`StartRow` 翻页在**单页放不下时会重复行与漏行同时发生**，
-   事后去重无法修复。
+3. **`query_bill_to_file` 只用于"不聚合的明细列表 / 逐单对账 / 必须 csv"**，
+   不用它做汇总。**任何翻页/落盘都要传 `order_string`**（见第 6 条）——
+   `StartRow` 翻页在**单页放不下时会重复行与漏行同时发生**，事后去重无法修复。
 4. **导出后必须校验完整性，且判据取决于过滤串是否含表体字段**（见
    `references/shared/mcp-result-contract.md` §三）。纯表头过滤时「`row_count` == `count_bill`」是
    **错的**判据。
@@ -327,6 +327,22 @@ workflow recipes that the tool schema alone does not.
    行数可能相同、口径却不同（分类值、组织范围、是否排除换货都可能变过）。
    报 `File exists` 的名字若不是本会话写的（同日 `_dMMDD` 后缀被其他会话占用也一样），
    正确处置是加轮次字母重导，而不是拿旧文件当本轮产物。
+6. 🔴 **翻页/导出必须传 `order_string`，填「该单据主键 + 空格 + `ASC`」。** 不传时服务端
+   不保证跨请求顺序，翻页会重行/漏行，而行数还对得上。**4 个工具收**：
+   `query_bill_all` / `query_bill_to_file` / `query_bill_range` / `query_bill_json`；
+   `count_bill` 不收。
+
+   | 单据 | `order_string` |
+   |---|---|
+   | 绝大多数单据（应收/应付/收付款/生产订单…） | `FID ASC` |
+   | 物料 / 客户 / 供应商 / 组织 / 部门 | `FMATERIALID ASC` / `FCUSTID ASC` / `FSUPPLIERID ASC` / `FORGID ASC` / `FDEPTID ASC` |
+   | 时间序报表 | `"<日期键> ASC, <主键> ASC"` —— 日期键照抄该单据拼法 |
+
+   逐对象的主键见 `references/objects/index.md` 的「排序键」列；完整规则与实测证据见
+   `references/shared/large-query-strategy.md` §3.4。
+
+   ⚠️ **写错排序键返回的是 `{"Result": ...列名 'X' 无效...}`，外层没有 `rows`。**
+   只看 `rows` 会把它当成"0 行"。**`row_count: 0` 先核排序键**，别先怀疑没数据。
 
 ## Quick Reference
 
@@ -460,9 +476,14 @@ tool call; the MCP tools write csv/ndjson only, never `.xlsx`.
 4. **Fetch.** 按 `references/shared/large-query-strategy.md` 的跨度表选工具：
    小结果用 `query_bill_json`；**汇总类用 `query_bill_range(chunk="week")`**；
    不聚合的明细列表才用 `query_bill_to_file`。跨度不是拆查询的理由。
+   **同时传 `order_string`（规则 5 第 6 条）** —— 主键从
+   `references/objects/index.md` 的「排序键」列抄，常见单据就是 `FID ASC`。
+   漏传时翻页会重行/漏行且不报错。
 5. **Follow truncation.** `truncated: true` carries `next_start_row` — continue from
    there, or narrow the range. `exhausted: false` on the bulk tools means the same thing.
    判据见 `references/shared/mcp-result-contract.md` §三。
+   **`row_count: 0` 先核 `order_string`**：写错的排序键返回 `{"Result": ...列名无效...}`，
+   外层没有 `rows`，会被误当成"确实没数据"。
 6. **Drill down.** `view_bill(form_id, number=...)` for one bill's full structure.
 7. **Act.** Load `references/workflows/write-operations.md` first — the 7 write tools need a
    template from `view_bill` and a status check before you touch them. Then
@@ -573,6 +594,9 @@ Before reporting success:
   商品名称，回答里已声明"不是分类口径"。
 - **完整性判据选对了**：按 `references/shared/mcp-result-contract.md` §三，过滤串含表体字段时用
   `row_count` 对 `count_bill`；纯表头过滤时用去重 `FBillNo` 数对 `count_bill` 之和。
+- **翻页/导出都传了 `order_string`**：填的是该单据自己的主键 + 空格 + `ASC`（不是一律 `FID`）。
+  物料/客户/供应商/组织/部门的主键各不相同，写错会返回 `Result` 错误并被误读成 0 行。
+  验证方法：同一条件连查两页，行键集合不相交。
 - **汇总类查询用 `query_bill_range`**，且每片行数未超过 `page_size`（月量大时降到
   `chunk="day"`）；或已与该部署基线逐项对账。
 - **文件是真实的**：路径来自工具返回，行数来自 `row_count`，没有伪造链接。
