@@ -1,5 +1,10 @@
 # 单据写入操作（save / submit / audit / unaudit / delete / push / 自定义操作）
 
+> **本文件负责：** 7 个写工具的入参形状、前置检查、部分成功的处置、写入后回查。
+>
+> **本文件不负责：** 每张单据的必填字段（→ `query_metadata` + `view_bill` 现场确认）、
+> 错误的根因（→ `common-errors.md`）、结果块怎么写（→ `delivery-rules.md`）。
+
 7 个写工具是同一套骨架：**先 `query_metadata` 确认字段 → 写入 → 读响应判断成败**。
 本文只写这个骨架和每个工具的入参形状；**具体某张单据的必填字段必须用
 `query_metadata(form_id)` + `view_bill` 一张现有单据来确认**，不要照抄本文示例里的字段。
@@ -15,9 +20,12 @@
 1. **写入是否被允许？** 服务端可能以 `--mode readonly`（`MCP_MODE=readonly`）启动。
    此时写工具**仍然出现在工具列表里**，调用会返回
    `{"error": "只读模式：写入操作已禁用"}`。看到这条就停下，不要重试、不要换工具绕过。
-2. **token 是否有写角色？** 缺 `client:kingdee-k3cloud-mcp-writer` 时返回
-   `{"error": "insufficient_role", ..., "required_any_of": [...]}`。这是 Keycloak
-   配置问题，**只能由管理员补角色**；不要试图用查询工具"顺便"写入。
+2. **token 是否有写角色？** 缺**本部署配置的**写角色时返回
+   `{"error": "insufficient_role", ..., "required_any_of": [...]}`。
+   角色名由服务端环境变量 `MCP_KEYCLOAK_WRITE_ROLES` 决定（读工具是
+   `MCP_KEYCLOAK_READ_ROLES`），**不要假设固定字面量**——以 `required_any_of`
+   里列出的实际值为准。这是 Keycloak 配置问题，**只能由管理员补角色**；不要试图用
+   查询工具"顺便"写入。
 3. **目标单据当前状态？** `FDocumentStatus`：`Z` 暂存 → `A` 创建 → `B` 审核中 →
    `C` 已审核 → `D` 重新审核（`D` 的语义随表单变化）。已审核的单据不能直接改，
    必须 `unaudit_bill` 反审核后重来；未提交的不能直接 `audit_bill`。

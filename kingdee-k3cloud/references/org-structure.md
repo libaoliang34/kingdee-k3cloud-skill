@@ -1,5 +1,12 @@
 # 爱博诺德集团组织架构（简称 → 金蝶组织全称）
 
+> **本文件负责：** 三件事——① 公司简称 → 金蝶组织全称对照；② 编码层级规则与主体
+> 变更；③ 持股性质与业务板块归口（「该查哪些组织」）。
+>
+> **本文件不负责：** 产品线归类（→ `material-code-segments.md`，那是按物料编码）、
+> 组织字段的可查性（→ `field-reference.md`）、如何澄清模糊说法
+> （→ `clarification-rules.md` §一）。
+
 用户嘴里说的是**简称**（"烟台爱博"、"天眼医药"、"德益达美"），金蝶里存的是**组织全称**。
 直接用简称去 `filter_string` 过滤会返回 0 行 —— 而且和"这个月真没数据"看起来一模一样。
 本文件就是那张对照表，先查表再写过滤条件。
@@ -25,7 +32,8 @@
 
 ### 2. `like` 在关联字段上不可靠
 
-SKILL.md 的 Pitfalls 已经写明：`FCustId.Name like '%…%'` 这类**嵌套关联字段的 like 过滤
+`SKILL.md` Pitfalls 与 `field-reference.md` §十二 都写明：`FCustId.FName like
+'%…%'` 这类**嵌套关联字段的 like 过滤
 会静默返回 0 行**。组织字段同理（`FSaleOrgId.FName like '%爱博%'`）。可靠做法是：
 
 1. 查本表拿到全称；
@@ -354,7 +362,7 @@ SKILL.md 的 Pitfalls 已经写明：`FCustId.Name like '%…%'` 这类**嵌套�
 ### "（旧）"后缀
 
 名称带 `（旧）` 的组织是已注销/已更名的历史主体，当期业务不挂在它下面。
-`references/verified-fields.md` 和本表都保留它们，是为了查历史单据时不至于找不到。
+`references/field-reference.md` 和本表都保留它们，是为了查历史单据时不至于找不到。
 
 ### 湖南德益英威 / 山东德境
 
@@ -418,6 +426,11 @@ SKILL.md 的 Pitfalls 已经写明：`FCustId.Name like '%…%'` 这类**嵌套�
 | 组织编码（`10.16.01`） | ⚠️ 通常不直接可取 | 需 `query_metadata("ORG_Organizations")` 确认编码字段后再试 |
 | 持股性质（全资/控股） | ❌ | 属股权信息，不在业务单据字段里；用本节对照判断 |
 | 业务板块 | ❌ | 同上；靠编码归口推导 |
+| 产品线（物料前缀） | ❌ | **另一套口径**，按物料编码分类，见 `material-code-segments.md` |
+
+> ⚠️ "板块" 有两种问法，不要混：「这个主体属于哪个板块」问的是**组织归口**（本节）；
+> 「各产品线收入占比」问的是**物料编码前缀**（`material-code-segments.md`）。
+> 前者回答"谁卖的"，后者回答"卖的什么"。
 
 ---
 
@@ -462,7 +475,7 @@ org = "江苏天眼视力医药科技有限公司"
 # 2) 精确匹配（不要用 like）
 query_bill_json(
     form_id="SAL_SaleOrder",
-    field_keys="FBillNo,FDate,FSaleOrgId.FName,FCustId.FName,FAllAmount_LC",
+    field_keys="FBillNo,FDate,FSaleOrgId.FName,FCustId.FName,FAllAmount_LC,FAmount_LC,FTaxAmount_LC",
     filter_string=f"FDate >= '2025-11-01' AND FDate < '2025-11-02' "
                   f"AND FSaleOrgId.FName = '{org}' AND FDocumentStatus = 'C'",
     top_count=2000,
@@ -477,21 +490,24 @@ query_bill_json(
 ```python
 rows = query_bill_all(
     form_id="SAL_SaleOrder",
-    field_keys="FBillNo,FSaleOrgId.FName,FAllAmount_LC",
+    field_keys="FBillNo,FSaleOrgId.FName,FAllAmount_LC,FAmount_LC,FTaxAmount_LC",
     filter_string="FDate >= '2025-11-01' AND FDate < '2025-12-01' AND FDocumentStatus = 'C'",
     max_rows=20000,
 )["rows"]
 
 # 行数较大时改用 query_bill_to_file 落盘再聚合，max_rows 保持默认 500000。
-# FAllAmount_LC 是**行级**金额字段（每行不同）—— 直接求和，不要按 FBillNo 去重
+# 三项金额都是**行级**字段（每行不同）—— 直接求和，不要按 FBillNo 去重
 # （去重会只保留第一行，把多行订单其余行的金额丢掉）
 totals, bills = {}, set()
 for r in rows:
     org = r["FSaleOrgId.FName"]
-    totals[org] = totals.get(org, 0) + float(r["FAllAmount_LC"] or 0)
+    t = totals.setdefault(org, [0.0, 0.0, 0.0])   # 价税合计 / 不含税 / 税额
+    t[0] += float(r["FAllAmount_LC"] or 0)
+    t[1] += float(r["FAmount_LC"] or 0)
+    t[2] += float(r["FTaxAmount_LC"] or 0)
     bills.add(r["FBillNo"])          # 订单数才需要去重
 
-print(totals)                          # 各组织销售额
+print(totals)                          # 各组织：价税合计 / 不含税 / 税额
 print(len(bills))                      # 订单数（按单号去重）
 ```
 

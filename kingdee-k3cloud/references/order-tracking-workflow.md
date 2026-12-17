@@ -6,7 +6,7 @@
 > 未关闭与逾期的判据。
 >
 > **本文件不负责：** 销售金额口径（→ `sales-business-rules.md`）、字段可用性
-> （→ `verified-fields.md`）。注意采购侧金额字段与销售侧不同，不要照抄。
+> （→ `field-reference.md`）。注意采购侧金额字段与销售侧不同，不要照抄。
 >
 > ⚠️ 不同单据的客户/供应商字段名不同，务必核对本文件中的字段名。
 
@@ -23,7 +23,7 @@
 ```
 query_bill_json(
   form_id="SAL_SaleOrder",
-  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FAllAmount_LC,FDocumentStatus,FCloseStatus,FDeliveryDate",
+  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FAllAmount_LC,FAmount_LC,FTaxAmount_LC,FDocumentStatus,FCloseStatus,FDeliveryDate",
   filter_string="FDate >= '起始日期' AND FDate < '结束日期'",
   top_count=500
 )
@@ -120,7 +120,7 @@ query_bill_json(
 ```
 query_bill_json(
   form_id="SAL_SaleOrder",
-  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FAllAmount_LC,FDocumentStatus,FCloseStatus,FDeliveryDate",
+  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FAllAmount_LC,FAmount_LC,FTaxAmount_LC,FDocumentStatus,FCloseStatus,FDeliveryDate",
   filter_string="FCloseStatus = 'A' AND FDocumentStatus = 'C'",
   top_count=500
 )
@@ -147,7 +147,7 @@ query_bill_json(
 ```
 query_bill_json(
   form_id="SAL_SaleOrder",
-  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FDeliveryDate,FAllAmount_LC,FCloseStatus",
+  field_keys="FBillNo,FDate,FCustId.FName,FSalerId.FName,FDeliveryDate,FAllAmount_LC,FAmount_LC,FTaxAmount_LC,FCloseStatus",
   filter_string="FCloseStatus = 'A' AND FDocumentStatus = 'C' AND FDeliveryDate < '当前日期'",
   top_count=500
 )
@@ -157,10 +157,10 @@ query_bill_json(
 ```
 ⚠️ 逾期交货预警（截至 2026-03-02）
 
-| 订单号 | 客户 | 业务员 | 交货日期 | 逾期天数 | 金额 |
-|--------|------|--------|----------|----------|------|
-| XSDD... | XX客户 | 业务员A | 2026-02-20 | 10天 | ¥25,000 |
-共 N 笔订单逾期，涉及金额 ¥XXX
+| 订单号 | 客户 | 业务员 | 交货日期 | 逾期天数 | 价税合计 | 不含税 |
+|--------|------|--------|----------|----------|----------|--------|
+| XSDD... | XX客户 | 业务员A | 2026-02-20 | 10天 | ¥25,000 | ¥22,124 |
+共 N 笔订单逾期，价税合计 ¥XXX / 不含税 ¥XXX（税额 ¥XXX）
 ```
 
 ---
@@ -185,17 +185,22 @@ filter_string="FDocumentStatus = 'B'"
 
 不同单据中"客户/供应商"字段名不同，极易混淆：
 
-| 单据 | 客户/供应商字段 | 金额字段 |
+| 单据 | 客户/供应商字段 | 金额字段（本位币，行级） |
 |------|----------------|----------|
-| SAL_SaleOrder | `FCustId.FName` | `FAllAmount_LC`（行级，本位币） |
-| SAL_DELIVERYNOTICE | `FCustomerID.FName` | — |
-| SAL_OUTSTOCK | `FCustomerID.FName`（本部署实测；换部署须验证） | — |
-| AR_receiveBill | `FContactUnit.FName` | `FRECTOTALAMOUNTFOR` |
-| PUR_PurchaseOrder | `FSupplierId.FName` | `FAllAmount`（行级） |
-| STK_InStock | — | — |
-| AP_PAYBILL | `FCONTACTUNIT.FName` | `FPAYTOTALAMOUNTFOR` |
+| SAL_SaleOrder | `FCustId.FName` | `FAllAmount_LC` / `FAmount_LC` / `FTaxAmount_LC` |
+| SAL_DELIVERYNOTICE | `FCustomerID.FName` | `FAllAmount_LC` / `FAmount_LC` / `FTaxAmount_LC` |
+| SAL_OUTSTOCK | `FCustomerID.FName`（本部署实测；换部署须验证） | `FAllAmount_LC` / `FAmount_LC` / `FTaxAmount_LC`（同销售订单） |
+| PUR_PurchaseOrder | `FSupplierId.FName` | `FAllAmount_LC` / `FAmount_LC` / `FTaxAmount_LC`（同销售订单） |
+| STK_InStock | — | `FAllAmount_LC` / `FAmount_LC` / `FTaxAmount_LC`（同销售订单） |
+| AR_receivable | `FCUSTOMERID.FName` | **另一套**：`FALLAMOUNT_D` / `FNOTAXAMOUNT_D` / `FTAXAMOUNT_D` |
+| AR_receiveBill | `FContactUnit.FName` | 仅总额 `FRECTOTALAMOUNTFOR`（无税额拆分） |
+| AP_PAYBILL | `FCONTACTUNIT.FName` | 仅总额 `FPAYTOTALAMOUNTFOR`（无税额拆分） |
 
 ### ⚠️ 高频易错点
 1. **发货通知 / 销售出库**用 `FCustomerID.FName`，**不是** `FCustId.FName`
 2. **销售订单**用 `FCustId.FName`——跨表单时字段名会变，换表必先 `query_metadata`
-3. **收款/付款**的金额字段是 `FRECTOTALAMOUNTFOR` / `FPAYTOTALAMOUNTFOR`，不是 `FAmount` 或 `FAllAmount`
+3. **收款/付款**的金额字段是 `FRECTOTALAMOUNTFOR` / `FPAYTOTALAMOUNTFOR`，不是 `FAmount` 或 `FAllAmount`。
+   这两张单据**没有三金额结构**（不含税/税额恒为 0），只报总额，不要套 `价税 = 不含税 + 税额`
+4. **销售/采购/出入库/发货通知的金额字段完全同名**（`FAllAmount_LC` / `FAmount_LC` /
+   `FTaxAmount_LC`），可以直接套用；**应收单是另一套且方向相反**，详见
+   `field-reference.md` §十三

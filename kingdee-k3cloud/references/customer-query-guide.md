@@ -5,13 +5,13 @@
 >
 > **本文件不负责：** 销售口径（→ `sales-business-rules.md`）、组织简称解析
 > （→ `org-structure.md`，客户简称不是组织）。客户表单的字段可用性见
-> `verified-fields.md` §七。
+> `field-reference.md` §七。
 
 ## 核心原则
 
 1. **批量查询**用 `query_bill_json`，返回 JSON 更易读
 2. **单条详情**用 `view_bill`，字段最全
-3. **查询前先核对字段名**，详见 verified-fields.md 中的客户章节
+3. **查询前先核对字段名**，详见 field-reference.md 中的客户章节
 
 ---
 
@@ -67,7 +67,7 @@ FName,FNumber,FShortName,FCreateDate,FModifyDate,FKHLB,FFWZY,FSOCIALCRECODE
 
 **解析步骤：**
 
-1. 先查 `verified-fields.md` 中的 ID 映射字典
+1. 先查 `field-reference.md` 中的 ID 映射字典
 2. 字典没有时，用 `view_bill` 查一条含该 ID 的客户记录
 3. 从返回的嵌套 JSON 对象中读取名称
 4. 将新映射补充到映射字典中
@@ -108,7 +108,8 @@ FName,FNumber,FShortName,FCreateDate,FModifyDate,FKHLB,FFWZY,FSOCIALCRECODE
 
 当销售订单上的渠道字段不可信（如 `F_KDF_XSFS` 全为空），到客户档案取
 `FCustTypeId.FDataValue`（客户类别）或 `FCompanyNature.FDataValue`（公司性质）
-作为渠道标识。这是**两阶段回查**，不是直接过滤：
+作为渠道标识。这是**两阶段回查**，不是直接过滤（通用的两阶段模式、去重键选择与
+陷阱见 `material-attribute-join.md`；本节只给客户侧的字段）：
 
 1. 导出销售明细（含 `FCustId.FNumber`），`query_bill_to_file` 落盘。
 2. 用 `set(row["FCustId.FNumber"])` 去重出客户编号集合。
@@ -143,5 +144,5 @@ assert '未分类' not in totals or True  # 至少要在报告里说明存在多
 > 不适用，要传 `key_field="FCUSTID"`。`FCustId.FNumber` 与 `BD_Customer.FNumber`
 > 是同一 ID 空间，可直接 JOIN。
 >
-> 物料侧的同类两阶段回查（单据未关联分类时）见 `cross-form-material-lookup.md`，
+> 物料侧的同类两阶段回查（单据未关联分类时）见 `material-attribute-join.md`，
 > 那是另一套字段与另一套坑，不要混用。

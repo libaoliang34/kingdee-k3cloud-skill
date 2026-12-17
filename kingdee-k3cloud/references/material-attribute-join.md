@@ -1,5 +1,12 @@
-# Cross-form Material Attribute Lookup
+# 跨表取物料属性（两阶段回查）
 
+> **本文件负责：** 当单据上没有直接关联物料属性时，怎么用「单据 → 物料编号 →
+> `BD_MATERIAL` → 回连」的两阶段流程把属性补回来，以及这样做的代价与陷阱。
+>
+> **本文件不负责：** 分类字段名与过滤语法（→ `sales-business-rules.md` §六、
+> `filter-string-forms.md`）、字段是否存在（→ `field-reference.md`）、
+> 账套内的物料编码分段（→ `material-code-segments.md`）。
+>
 > **先读这条：多数情况下你不需要本文的两阶段流程。**
 >
 > 单据明细行上可以通过 `FMaterialId.<属性字段>` **直接取值并过滤**物料的自定义属性，

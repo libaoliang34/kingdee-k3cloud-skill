@@ -6,13 +6,13 @@
 > 拼成日报）与输出格式。
 >
 > **本文件不负责：** 销售口径公式（→ `sales-business-rules.md`）、周报/月报
-> （→ `periodic-report-workflow.md`）、字段可用性（→ `verified-fields.md`）。
+> （→ `periodic-report-workflow.md`）、字段可用性（→ `field-reference.md`）。
 
 ---
 
 ## 标准 5 步查询
 
-> ⚠️ 以下 `max_rows=2000` 一律改为 **20000**：单日销售/出库明细行数轻松超 2000（实测 2026-12-11：销售 2,232 行、出库 4,301 行），2000 会静默截断（`exhausted: false`）。
+> ⚠️ **本文件所有 `max_rows` 一律是 20000，不要改成 2000**：单日销售/出库明细行数轻松超 2000（实测 2026-12-11：销售 2,232 行、出库 4,301 行），2000 会静默截断（`exhausted: false`）。大响应不要拉回对话——先用 `count_bill` 报数，需要明细就落盘（`large-query-strategy.md`）。
 > 另：`execute_code` 在 cron 无人值守会话被策略拦截，聚合脚本改用 write_file + `terminal python3 脚本路径`（heredoc 也被拦，只能跑已落盘的 .py 文件）。
 > ✅ **服务端更新后 `count_bill` 已无 5000 探针上限**（2026-12-13 实测：`STK_Inventory FBaseQty=0` 精确返回 1,955,146、`0<FBaseQty<50` 精确 277,714，均 `is_exact: true`）——库存预警直接报精确数并注明「组织×仓库×物料记录条数」口径，不再写「≥5000 下限」。销售/出库/入库明细建议直接 `query_bill_to_file` 落盘（KD_EXPORT_DIR 本机可读），避免 query_bill_all 大响应 inline 溢出。
 
@@ -21,7 +21,7 @@
 ```
 query_bill_all(
   form_id="SAL_SaleOrder",
-  field_keys="FBillNo,FDate,FDocumentStatus,FAllAmount_LC,FCustId.FName",
+  field_keys="FBillNo,FDate,FDocumentStatus,FAllAmount_LC,FAmount_LC,FTaxAmount_LC,FCustId.FName",
   filter_string="FDate >= 'TODAY' AND FDate < 'TOMORROW'",
   max_rows=20000
 )
@@ -30,11 +30,12 @@ query_bill_all(
 > 将 `TODAY` / `TOMORROW` 替换为实际日期，如 `'2026-03-02'` / `'2026-03-03'`。
 > **必须用 `query_bill_all`** 而非 `query_bill_json(top_count=...)` — 当日数据量大时展开行数膨胀会触发截断，`top_count=100` 需要多轮翻页且可能因 1MB 限制丢失数据。`query_bill_all` 自动翻页，`exhausted: true` 表示完整返回。
 
-**注意：** `FAllAmount_LC` 是**行级**字段，同一 `FBillNo` 会出现多行，每行金额不同。
+**注意：** 金额三项必须一起取（`FAllAmount_LC` / `FAmount_LC` / `FTaxAmount_LC`），
+它们都是**行级**字段，同一 `FBillNo` 会出现多行，每行金额不同。
 **直接对所有行求和即可** —— 不要按 `FBillNo` 去重，去重会漏掉多行订单的其余行。
-金额统一用本位币字段 `FAllAmount_LC`（不用 `FAllAmount` / `FAmount`，口径见
-`sales-business-rules.md` §2.2）。（只有表头级字段才需要去重，判断方法见
-`verified-fields.md` §「什么时候才需要按 FBillNo 去重」。）
+不用原币字段 `FAllAmount` / `FAmount` / `FEntryTaxAmount`（口径见
+`sales-business-rules.md` §2.2）。（行级/表头级的字段名对照见
+`field-reference.md` §十三。）
 
 ### Step 2 — 销售出库单（含开单人和仓库）
 
@@ -43,7 +44,7 @@ query_bill_all(
   form_id="SAL_OUTSTOCK",
   field_keys="FBillNo,FCreateDate,FDocumentStatus,FCreatorId.FName,FStockId.FName",
   filter_string="FCreateDate >= 'TODAY' AND FCreateDate < 'TOMORROW'",
-  max_rows=2000
+  max_rows=20000
 )
 ```
 
@@ -57,7 +58,7 @@ query_bill_all(
   form_id="STK_InStock",
   field_keys="FBillNo,FDate,FDocumentStatus",
   filter_string="FDate >= 'TODAY' AND FDate < 'TOMORROW'",
-  max_rows=2000
+  max_rows=20000
 )
 ```
 
@@ -82,7 +83,7 @@ query_bill_all(
   form_id="STK_Inventory",
   field_keys="FMaterialId.FNumber,FMaterialId.FName,FBaseQty,FStockId.FName",
   filter_string="FBaseQty > 0 AND FBaseQty < 50",
-  max_rows=2000
+  max_rows=20000
 )
 ```
 
@@ -91,7 +92,7 @@ query_bill_all(
 > 一起算成「低库存」，给出的预警数字会变多且不可解释。负库存应单独查
 > `FBaseQty < 0` 并作为异常项汇报。
 > **数量口径**：`FBaseQty` 是基本单位数量，与界面「库存量（基本单位）」一致；
-> 若用户口径是「库存量（主单位）」，应改用 `FQty`（详见 `verified-fields.md` §六）。
+> 若用户口径是「库存量（主单位）」，应改用 `FQty`（详见 `field-reference.md` §六）。
 > **低库存数据量可能极大（数万件）** — `query_bill_all` 超过 1MB 时会写 spillover 文件，见 Pitfalls 中「spillover 大文件解析」。不要期望一行 `json.loads` 能读完。
 
 ---
@@ -118,7 +119,7 @@ query_bill_all(
   form_id="SAL_OUTSTOCK",
   field_keys="FBillNo,FCreateDate,FCreatorId.FName",
   filter_string="FCreateDate >= 'TODAY' AND FCreateDate < 'TOMORROW'",
-  max_rows=2000
+  max_rows=20000
 )
 ```
 
@@ -127,35 +128,51 @@ query_bill_all(
 
 ---
 
-## FAllAmount_LC 求和（不要按 FBillNo 去重）
+## FAllAmount_LC / FAmount_LC / FTaxAmount_LC 求和（不要按 FBillNo 去重）
 
-销售订单的 `FAllAmount_LC` 是**行级**字段：同一 `FBillNo` 的每一行各有一段金额，
+销售订单的这三个金额字段都是**行级**字段：同一 `FBillNo` 的每一行各有一段金额，
 **直接对所有行求和**就是当日销售总额。按 `FBillNo` 去重只会留下每单第一行，
 把其余行的金额整段丢掉，而且不会报错。
 
 ```python
-total = 0.0
+total_all = total_net = total_tax = 0.0
 bill_nos = set()
 for row in rows:
-    total += float(row["FAllAmount_LC"] or 0)      # 金额：直接累加所有行
-    bill_nos.add(row["FBillNo"])                   # 订单数：按单号去重
+    total_all += float(row["FAllAmount_LC"] or 0)   # 价税合计（销售口）
+    total_net += float(row["FAmount_LC"] or 0)      # 不含税（财务口）
+    total_tax += float(row["FTaxAmount_LC"] or 0)   # 税额（校验项）
+    bill_nos.add(row["FBillNo"])                     # 订单数：按单号去重
 
-print(len(bill_nos), total)      # 订单数, 销售总额
+assert abs(total_all - (total_net + total_tax)) < 0.02   # 恒等式自检
+print(len(bill_nos), total_all, total_net, total_tax)    # 订单数 + 三项金额
 ```
 
 > 需要按单汇总时再分组（`orders[bill_no] += amount`），但**汇总总额不必经过这一步**。
-> 什么字段该去重、什么不该，判据见 `verified-fields.md` §「什么时候才需要按
-> FBillNo 去重」。
+> 行级/表头级两套字段名与层次判据见 `field-reference.md` §十三。
+## 出报表前的金额核对（必做）
+
+日报的数字出去就代表当日经营情况，**汇总完必须过一遍
+`mcp-result-contract.md` §3.4 的三道校验**，全过才写进结果：
+
+1. 逐行 `FAllAmount_LC == FAmount_LC + FTaxAmount_LC`（容差 ±0.02）；
+2. 汇总 `Σ价税 == Σ不含税 + Σ税额`；
+3. 三项金额在同一批行上求和（同一次查询结果，不要分三次查）。
+
+核对结果写进「执行情况」一行：
+`金额核对：单行 2,232/2,232 通过，汇总 X = Y + Z ✅`
+
+**不成立时**：先查是否混了行级/表头级，再查三项是否来自同一批行；不要直接换字段重跑。
 
 ---
 
 ## 日报排除规则
-
 - **内部采购单**：如系统中有内部调拨/自购客户，金额通常为 0，做经营统计时建议排除
 - 可在 filter_string 中追加：`AND FCustId.FName not like '%内部客户关键词%'`（替换为实际的内部客户名称特征）
 - ⚠️ 嵌套引用上的 `like` / `not like` 可能**静默返回 0 行**（不报错）。如果加了这条
   条件后整张报表空了，先去掉它验证；必要时改为取回全量、在代码里按客户名剔除。
-  内部客户名单与做法见 `customization-guide.md` §五。
+  内部客户的**查法**：用 `query_bill_json(form_id="BD_Customer",
+  filter_string="FName like '%内部%' or FName like '%自购%'")` 搜一遍；
+  **本账套的实际关键词**见 `account-facts.md`「单号前缀 / 仓库 / 内部客户」一节。
 
 ---
 

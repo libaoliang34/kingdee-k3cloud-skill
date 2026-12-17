@@ -5,6 +5,106 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.19.0] - 2026-12-16
+
+### Changed — 三金额从「销售类」扩到「全部单据」，并新增强制核对闸门
+
+上版只把三金额限在销售类 5 张单据。本版实测后扩到**全部有税结构的单据**，
+并把它从「取值规则」升级为**交付前的必过校验**。
+
+**新增实测（认证 MCP，本账套）：**
+
+| 单据 | 恒等式（表头级 / 行级） |
+|---|---|
+| `PUR_PurchaseOrder` 采购订单 | 400/400 / 400/400 |
+| `STK_InStock` 采购入库单 | 400/400 / 400/400 |
+| `SAL_DELIVERYNOTICE` 发货通知单 | 400/400 / 400/400 |
+
+这三张单据的金额字段与销售订单**完全同名同层次**（`FAllAmount_LC` /
+`FAmount_LC` / `FTaxAmount_LC` + `FBill*` 表头级）。至此 **8 张单据共用一套命名**。
+
+**发现并记录一个例外**：`AR_receiveBill`（收款单）与 `AP_PAYBILL`（付款单）虽有
+「不含税/税额」字段，但**恒为 0**（收款单 400/400 行两者均 0，付款单税额非零 0/400）。
+它们**没有三金额结构**，只报总额并声明不适用恒等式——不要为了凑三列而输出两个 0。
+
+**新增强制闸门**（`mcp-result-contract.md` §3.4，成为金额核对的唯一定义处）：
+
+汇总了金额的结果，报给用户之前必须跑完三项，全过才能出结论：
+
+1. 逐行 `价税合计 = 不含税 + 税额`（容差 ±0.02）；
+2. 汇总 `Σ价税 = Σ不含税 + Σ税额`；
+3. 三项在**同一批行**上求和（不能分三次查）。
+
+含 stdlib 代码模板与失败排查顺序（先查层次 → 再查行集 → 最后才怀疑字段）。
+核对结果必须写进「执行情况」一行，**没写就等于没做**。
+
+### Changed — 规则落地位置
+
+- `sales-business-rules.md` §2.2 从销售类扩为全单据，新增 §2.2.6「汇总完必须核对」；
+- `SKILL.md` 规则 4 新增「金额核对」行；Core rules 追加第 8 条；Verification 增 3 条；
+- `mcp-result-contract.md` §三 重编号为 3.1–3.4（原本只有无编号小节，新增内容排最后）；
+- `delivery-rules.md` 的「执行情况」必填项新增「汇总金额类」一行；
+- 四个汇总类工作流（`daily-report` / `sales-analysis` / `periodic-report` /
+  `reconciliation`）各自新增「出报表前的金额核对」段，均引用 §3.4 不复述细节。
+
+### Fixed — 字段表与旧说法的矛盾
+
+- `field-reference.md` 四、五两章（`STK_InStock` / `PUR_PurchaseOrder`）与新增的
+  五之二（`SAL_DELIVERYNOTICE`）补齐三金额字段；删除「采购侧未验证本位币」的旧断言。
+- `order-tracking-workflow.md` 的字段差异表修正：`SAL_DELIVERYNOTICE` / `STK_InStock` /
+  `PUR_PurchaseOrder` 原来标作「—」或「未验证」，实测均有完整三金额；
+  补充 `AR_receivable` 与收款/付款单两行。
+- 修正重编号后失效的 3 处 `§13.3` 引用（指向新的 `§13.4`），并消除 §13.1 里
+  与「8 张单据」重复的采购次级表格。
+
+## [1.18.0] - 2026-12-16
+
+### Added — 金额统计改为「三金额必报」
+
+业务要求：销售口关注**价税合计**，财务口关注**不含税**。只给一个数字必然被另一侧
+追问。因此「统计金额」的请求一律同时给出三项，缺一不可：
+
+| 项 | 行级字段（本位币） | 用途 |
+|---|---|---|
+| 价税合计 | `FAllAmount_LC` | 销售口：合同额、开票额 |
+| 不含税金额 | `FAmount_LC` | 财务口：确认收入 |
+| 税额 | `FTaxAmount_LC` | 校验项 + 税务口径 |
+
+- **`field-reference.md` 新增 §十三「跨单据金额字段矩阵」**，成为这 6 个字段「在哪张
+  单据上叫什么、行级还是表头级」的唯一定义处。内含：5 张销售类单据命名完全一致的
+  规律（`FBill` 前缀=表头级、裸名=行级、`_LC`=本位币）、应收单 `AR_receivable`
+  **反方向**命名（无后缀=本位币，`For`=原币）、恒等式实测覆盖率、换部署确认步骤。
+- **`sales-business-rules.md` §2.2 重写**为「金额一次报三项」，并标为口径唯一来源；
+  §4.5 净销售公式、§5.2 固定回答格式、§七 概念表同步为三项各自相减。
+- **`SKILL.md` 规则 4 / Core rules / Verification** 同步；表单 ID 表补入
+  `SAL_RETURNSTOCK`（销售退货单）。
+- 受影响工作流的 `field_keys` 全部补齐三项金额：`daily-report` /`sales-analysis` /
+  `periodic-report` / `order-tracking` / `reconciliation` / `export-and-pivot`，加
+  `org-structure` / `large-query-strategy` / `common-errors` 中的查询模板。
+- `report-example.md` 的汇总表、月度表、验证段改为三项金额，数字精确自洽
+  （`净价税 = 净不含税 + 净税额`，月度合计 = 总计）。
+
+### Fixed — 金额字段的既有错误
+
+- **`account-facts.md` 把销售订单价税合计写成 `FAllAmount`（原币）**，现改为本位币
+  `FAllAmount_LC`，并区分行级/表头级。
+- **表体 `FTaxAmount` 被当成行级税额。** 实测它逐行相同（表头税额重复），行级是
+  `FEntryTaxAmount`（且 `FEntryTaxAmount == FTaxAmount_LC` 400/400）。已在 §十三、
+  `sales-business-rules.md` §2.2.3、29 列网格第 23 列三处标注。
+- **`field-reference.md` §三 SAL_OUTSTOCK 把 `FAllAmount` 写成「表头级」**，实测为
+  行级（表头级是 `FBillAllAmount`）。29 列网格第 23 列「表体无 `FTaxAmount`」同样是错的。
+- 消除三处失效的章节引用（`§行级与表头级`、`§什么时候才需要按 FBillNo 去重`），
+  统一指向 §十三；并清除全部「只用 `FAllAmount_LC`、不得用 `FAmount`」的旧表述。
+
+### Verified
+
+对 6 张单据做全量实测（认证 MCP，2026-12-16）：
+
+- `价税合计 = 不含税 + 税额` 在表头级与行级均 100% 通过（容差 ±0.02）；
+- `表头级 = Σ 行级`：437/437、461/461、118/119、781/781、631/631，应收单 28/29；
+  各 1 单不吻合是 `top_count` 截断导致的未取全，非数据异常；
+- 5 张销售类单据的三项金额字段名**完全一致**，应收单为另一套且方向相反。
+
 ## [1.16.0] - 2026-12-13
 
 ### Fixed — 与 MCP server 1.9.0 实际架构对齐

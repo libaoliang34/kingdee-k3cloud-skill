@@ -4,7 +4,7 @@
 
 > **本文件负责：** 库存类问题的查询组合（总览/预警/呆滞/单物料）与口径说明。
 >
-> **本文件不负责：** 字段是否可用（→ `verified-fields.md` §六）、销售口径
+> **本文件不负责：** 字段是否可用（→ `field-reference.md` §六）、销售口径
 > （→ `sales-business-rules.md`）。
 >
 > ⚠️ STK_Inventory 不支持嵌套引用字段（如 `FMaterialId.FMaterialGroup.FName` 会报错），物料分组需通过 BD_MATERIAL 单独查询。
@@ -15,11 +15,11 @@
 
 ### 查询
 ```
-query_bill_json(
+query_bill_to_file(
   form_id="STK_Inventory",
   field_keys="FMaterialId.FNumber,FMaterialId.FName,FBaseQty,FStockId.FName",
   filter_string="FBaseQty > 0",
-  top_count=2000
+  output_path="inventory_overview.ndjson"
 )
 ```
 
@@ -41,31 +41,43 @@ query_bill_json(
 
 ## 二、零库存 / 低库存预警
 
-### 零库存物料
-```
-query_bill_json(
-  form_id="STK_Inventory",
-  field_keys="FMaterialId.FNumber,FMaterialId.FName,FBaseQty,FStockId.FName",
-  filter_string="FBaseQty = 0",
-  top_count=500
+> 🔴 **本部署零库存/低库存是百万级行**（实测：`FBaseQty = 0` 1,955,146 行；
+> `0 < FBaseQty < 50` 277,714 行）。因此**必须先用 `count_bill` 拿精确行数，再用
+> `query_bill_to_file` 落盘**，绝不能用 `query_bill_json(top_count=500)` —— 那是
+> **绝对终止行号**，会静默截断到 500 行且不报错。
+
+### 零库存 / 低库存（标准流程）
+
+```python
+# 1) 先探测精确行数（一次调用，不分片）
+count_bill(form_id="STK_Inventory",
+           filter_string="FBaseQty = 0",
+           key_field="FID")            # 库存视图的主键仍是 FID
+
+count_bill(form_id="STK_Inventory",
+           filter_string="FBaseQty > 0 AND FBaseQty < 50",
+           key_field="FID")
+
+# 2) 再落盘（行数大时必须走这条路，不要拉回对话）
+query_bill_to_file(
+    form_id="STK_Inventory",
+    field_keys="FMaterialId.FNumber,FMaterialId.FName,FBaseQty,FStockId.FName",
+    filter_string="FBaseQty = 0",
+    output_path="zero_stock.ndjson",
 )
 ```
 
-### 低库存物料（阈值可调）
-```
-query_bill_json(
-  form_id="STK_Inventory",
-  field_keys="FMaterialId.FNumber,FMaterialId.FName,FBaseQty,FStockId.FName",
-  filter_string="FBaseQty > 0 AND FBaseQty < 50",
-  top_count=500
-)
-```
+**行数上千时的其它选择**（见 `large-query-strategy.md`）：
+
+- 只看"有哪些物料"而不看明细 → 先 `count_bill` 报数，再向用户确认是否要导出；
+- 要完整清单 → `query_bill_to_file`（明细列表，不聚合，正合其用途）；
+- **不要**用 `query_bill_range`：库存视图没有业务日期字段可分片。
 
 > 阈值 `50` 根据实际业务调整。不同物料合理库存量不同，此为简易筛选方案。
 
 ### ⚠️ 安全库存限制
 
-系统中安全库存设置在 BD_MATERIAL 的 MaterialStock 子表中，**无法通过 `query_bill_json` 跨表比对**。实用替代方案：
+系统中安全库存设置在 BD_MATERIAL 的 MaterialStock 子表中，**无法用查询工具跨表比对**。实用替代方案：
 - 使用固定阈值（如 < 50）做简易预警
 - 对重点物料用 `view_bill(form_id="BD_MATERIAL", number="物料编号")` 查看其安全库存设置
 
@@ -75,19 +87,21 @@ query_bill_json(
 
 ### 按物料编号精确查询
 ```
-query_bill_json(
+query_bill_to_file(
   form_id="STK_Inventory",
   field_keys="FMaterialId.FNumber,FMaterialId.FName,FBaseQty,FStockId.FName",
-  filter_string="FMaterialId.FNumber = '物料编号'"
+  filter_string="FMaterialId.FNumber = '物料编号'",
+  output_path="stock_one_material.ndjson"
 )
 ```
 
 ### 按物料名称模糊查询
 ```
-query_bill_json(
+query_bill_to_file(
   form_id="STK_Inventory",
   field_keys="FMaterialId.FNumber,FMaterialId.FName,FBaseQty,FStockId.FName",
-  filter_string="FMaterialId.FName like '%关键词%'"
+  filter_string="FMaterialId.FName like '%关键词%'",
+  output_path="stock_by_name.ndjson"
 )
 ```
 
@@ -99,22 +113,22 @@ query_bill_json(
 
 ### Step 1 — 查库存明细
 ```
-query_bill_json(
+query_bill_to_file(
   form_id="STK_Inventory",
   field_keys="FMaterialId.FNumber,FMaterialId.FName,FBaseQty,FStockId.FName",
   filter_string="FBaseQty > 0",
-  top_count=2000
+  output_path="inventory_overview.ndjson"
 )
 ```
 
 ### Step 2 — 查物料档案补充信息
 根据 Step 1 中获取的物料编号列表，批量查询物料档案：
 ```
-query_bill_json(
+query_bill_to_file(
   form_id="BD_MATERIAL",
   field_keys="FNumber,FName,FSpecification,FMaterialGroup.FName,FForbidStatus",
   filter_string="FNumber in ('编号1','编号2','编号3')",
-  top_count=2000
+  output_path="material_enrich.ndjson"
 )
 ```
 
@@ -132,21 +146,21 @@ query_bill_json(
 
 **Step 1** — 查有库存的物料列表
 ```
-query_bill_json(
+query_bill_to_file(
   form_id="STK_Inventory",
   field_keys="FMaterialId.FNumber,FMaterialId.FName,FBaseQty",
   filter_string="FBaseQty > 0",
-  top_count=2000
+  output_path="inventory_overview.ndjson"
 )
 ```
 
 **Step 2** — 查近 N 天有出库的物料
 ```
-query_bill_json(
+query_bill_to_file(
   form_id="SAL_OUTSTOCK",
   field_keys="FMaterialId.FNumber,FMaterialId.FName",
   filter_string="FCreateDate >= '起始日期' AND FCreateDate < '结束日期'",
-  top_count=2000
+  output_path="outstock_recent.ndjson"
 )
 ```
 

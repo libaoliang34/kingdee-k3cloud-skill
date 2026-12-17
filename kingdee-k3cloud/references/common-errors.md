@@ -3,9 +3,9 @@
 > **本文件负责：** 报错原文 → 根因 → 下一步动作。包括金蝶业务错误（字段不存在、
 > 业务对象不存在、状态不允许、必录缺失）、认证/角色错误、客户端与传输层故障。
 >
-> **本文件不负责：** 正确的字段名叫什么（→ `verified-fields.md`）、业务口径怎么算
-> （→ `sales-business-rules.md`）、怎么取数/导出（→ `SKILL.md` 与
-> `interaction-rules.md`）。
+> **本文件不负责：** 正确的字段名叫什么（→ `field-reference.md`）、业务口径怎么算
+> （→ `sales-business-rules.md`）、怎么取数/导出（→ `large-query-strategy.md`
+> 与 `delivery-rules.md`）。
 
 ---
 
@@ -19,7 +19,7 @@
 **原因：** 字段名拼写错误、大小写错误或该表中不存在此字段
 
 **解决方案：**
-1. 查阅 `verified-fields.md` 确认正确字段名
+1. 查阅 `field-reference.md` 确认正确字段名
 2. 确保大小写正确（金蝶字段以 F 开头，驼峰命名）
 3. 关联字段必须加 `.FName` 或 `.FNumber` 后缀
 
@@ -112,11 +112,11 @@ Tool result is too large. Maximum size is 1MB.
 
 **方案1 — 改用落盘工具（首选）：** 内联返回必然受 1MB / 50,000 行闸门约束；要明细就
 用 `query_bill_to_file` 一次导出到文件，服务端自己翻页、流式写盘，不经过响应体。
-跨度长短不是拆查询的理由（`SKILL.md` 规则 5）。
+跨度长短不是拆查询的理由（`large-query-strategy.md`）。
 
 ```
 query_bill_to_file(form_id="SAL_SaleOrder",
-                   field_keys="FBillNo,FDate,FCustId.FName,FAllAmount_LC",
+                   field_keys="FBillNo,FDate,FCustId.FName,FAllAmount_LC,FAmount_LC,FTaxAmount_LC",
                    filter_string="FDate >= '2026-01-01' AND FDate < '2026-04-01'",
                    output_path="sale_2026q1.ndjson")
 ```
@@ -263,8 +263,8 @@ MCP Server 不实现数据权限，所有查询都以 `.env` 中配置的集成�
 遇到问题时按以下顺序检查：
 
 0. ✅ **工具调用到底通不通？** → 报工具名不存在 / 连接失败 / 进程退出，属客户端或传输层问题，见错误9；不要从这里开始改字段名
-1. ✅ **表单ID 是否正确？** → 查 SKILL.md 表单速查表
-2. ✅ **字段名是否正确？** → 查 verified-fields.md，注意大小写和 `.FName` 后缀
+1. ✅ **表单ID 是否正确？** → 查 `SKILL.md` 的 Form IDs 表
+2. ✅ **字段名是否正确？** → 查 field-reference.md，注意大小写和 `.FName` 后缀
 3. ✅ **数据量是否过大？** → 减少字段 / 分页 / 分步查询
 4. ✅ **报「会话信息已丢失」？** → 这是**认证失败**不是会话过期，见错误3；
    不要重试、不要建议重启，直接让管理员核对凭据与第三方登录授权配置

@@ -1,5 +1,11 @@
 # FilterString 的两种形式：字符串 vs JSON 数组
 
+> **本文件负责：** 过滤条件的**语法层**：字符串形式与 JSON 数组形式的能力差异、
+> 运算符编码、裸名与前缀名、以及怎么验证一条过滤真的生效。
+>
+> **本文件不负责：** 业务口径（→ `sales-business-rules.md`）、字段是否存在
+> （→ `field-reference.md`）、查询与导出策略（→ `large-query-strategy.md`）。
+
 `FilterString` 可以写成**字符串表达式**，也可以写成**条件对象数组**。两者**不等价**：
 同一个字段，一个形式能用，另一个形式可能直接 500。
 
@@ -262,6 +268,6 @@ FilterString 全裸名 + _S0H3              → ✅ 返回：手术产品 | 人�
 |---|---|
 | 四级分类的正确字段名（`BCN3` 不是 `_S0H3`） | `sales-business-rules.md` §6.1.1 |
 | 分类的识别流程与直接过滤写法 | `sales-business-rules.md` §6.2 |
-| 单据没关联分类时的两阶段回退 | `cross-form-material-lookup.md` |
+| 单据没关联分类时的两阶段回退 | `material-attribute-join.md` |
 | 500 / 字段不存在 / 业务对象不存在 | `common-errors.md` |
-| 已验证字段清单 | `verified-fields.md` |
+| 已验证字段清单 | `field-reference.md` |
