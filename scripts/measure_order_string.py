@@ -64,11 +64,9 @@ BOILERPLATE = re.compile(
     re.I,
 )
 
-# 一次查询里同时引用「头 + 单据体 + 单据体的 _F 子表」——这是最难的组合，
-# 也是实际取明细时最常见的（数量 + 单价 + 金额）。能在这里活下来的次级键，
-# 在更简单的组合里也一定可用。
-HARD_HEAD = "FBillNo"
-HARD_ENTRY = ("FMaterialId.FNumber", "FTaxPrice")
+# 探测用的表头字段候选。**不能写死 `FBillNo`** —— 基础资料（客户、供应商、物料）
+# 没有单据编号，硬用它会让整批对象报「标识为FBillNo的字段不存在」而被误判成失败。
+HEAD_FIELD_CANDIDATES = ("FBillNo", "FNumber", "FName", "FCode")
 
 
 def load_builder():
@@ -113,33 +111,94 @@ def measure_one(session, rec: dict, head_key: str) -> tuple[str, str, str]:
     name = rec["name"]
     form_id = rec["form_id"]
 
-    fields = [HARD_HEAD]
+    # 从该对象实际有的表头字段里挑一个（`FBillNo` / `FNumber` / `FName` …）。
+    head_keys = {f["key"] for f in rec["entities"][0]["fields"]} if rec["entities"] else set()
+    anchor = next((k for k in HEAD_FIELD_CANDIDATES if k in head_keys), "")
+    if not anchor:
+        # 表头里没有编号/名称这类通用键（活动、自定义函数、部分配置表都是这样）。
+        # 退而取表头里第一个非记账字段 —— 目的只是「让查询返回行」，取哪个都行。
+        # **不能退回主键**：`FID` 不在字段清单里，当 `field_keys` 会报「字段不存在」。
+        anchor = next(
+            (f["key"] for f in rec["entities"][0]["fields"] if not BOILERPLATE.match(f["key"])),
+            "",
+        )
+    if not anchor:
+        return name, "", "no usable head field"
+    fields = [anchor]
     if rec["entities"][1:]:
-        # 优先用「真实业务字段」撑 join；找不到就退回通用的物料/单价。
         fields += entry_probe_fields(rec)
 
-    def works(order: str) -> bool:
+    def errors_of(field_keys: str, order: str) -> str:
+        """返回错误消息原文；空串表示成功。原文比 bool 有用 —— 要区分
+        「字段不存在」和「列名不明确」，两者需要的对策相反。"""
         try:
             data = session.call(
                 "query_bill_json",
                 {
                     "form_id": form_id,
-                    "field_keys": ",".join(fields),
+                    "field_keys": field_keys,
                     "order_string": order,
                     "top_count": 1,
                 },
             )
-        except Exception:  # noqa: BLE001 - 网络抖动按「不可用」处理，不阻断批量
-            return False
-        return not data.get("Result", {}).get("ResponseStatus", {}).get("Errors")
+        except Exception:  # noqa: BLE001 - 网络抖动按「不可用」处理
+            return "network"
+        errs = data.get("Result", {}).get("ResponseStatus", {}).get("Errors") or []
+        if not errs:
+            return ""
+        first = errs[0]
+        return first.get("Message", "") if isinstance(first, dict) else str(first)
 
-    if not works(build_order(head_key, None)):
-        # 主键本身不行（视图/无主键对象），交给 measured_order_string 的历史值兜底。
+    def works(field_keys: str, order: str) -> bool:
+        return errors_of(field_keys, order) == ""
+
+    # 探测用的 `field_keys` 本身可能含该单没有的键 —— 那样无论如何都失败，会把这个
+    # 对象误判成「没有行级键」。
+    #
+    # 更关键的是**能查的字段仍可能互相冲突**：`FBillNo` 单独用时 `FENTRYID` 无效；
+    # 加上一个单据体字段后可用；再加一个来自**另一张明细表**的字段就变「不明确」。
+    # 所以不能把所有可用字段都塞进去，要**按实体逐个试、取最小可行组合**。
+    usable: list[str] = []
+    first_err = ""
+    for fk in fields:
+        err = errors_of(fk, build_order(head_key, None))
+        if not err:
+            usable.append(fk)
+        elif not first_err:
+            first_err = err
+    if not usable:
+        # 区分「模块未购买」与真正的测量失败：前者本账套用不了这张单，
+        # 后者才需要补测。
+        if "未购买" in first_err:
+            return name, "", "unlicensed"
+        return name, "", "no usable probe field"
+
+    # 从「只有表头字段」开始，每次只加一个字段，一旦能测出行级键就停 ——
+    # 最小组合能测出来，说明这个行级键在该 join 下唯一，用它才有意义。
+    best: tuple[str, str] | None = None
+    combo: list[str] = []
+    for fk in usable:
+        candidate = ",".join(combo + [fk])
+        if not works(candidate, build_order(head_key, None)):
+            continue
+        combo.append(fk)
+        for row_key in ROW_KEYS:
+            order = build_order(head_key, row_key)
+            if works(candidate, order):
+                best = (candidate, order)
+                break
+        if best:
+            break
+
+    if best:
+        return name, best[1], "measured"
+
+    head_err = errors_of(",".join(combo), build_order(head_key, None))
+    if "未购买" in head_err:
+        return name, "", "unlicensed"
+    if head_err:
         return name, "", "head key unusable"
-
-    for row_key in ROW_KEYS:
-        if works(build_order(head_key, row_key)):
-            return name, build_order(head_key, row_key), row_key
+    return name, build_order(head_key, None), "no row key"
 
     # 没有可用的行级键：保留头主键，并标出来，让文档能提示「翻页需人工核对」。
     return name, build_order(head_key, None), "no row key"
@@ -165,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"no export under {RESOURCES}", file=sys.stderr)
         return 1
 
+    all_recs = recs  # 别名继承需要全量（同 form_id 的其他中文名）
     if args.only:
         wanted = set(json.loads(args.only.read_text(encoding="utf-8")))
         recs = [r for r in recs if r["name"] in wanted]
@@ -172,11 +232,19 @@ def main(argv: list[str] | None = None) -> int:
 
     # 只对「实测查得到」且有单据体的对象测排序键 —— 查不到的单说排序没意义。
     targets = []
+    no_head: list[str] = []
     for rec in recs:
         if builder.VERIFIED_QUERYABLE.get(rec["name"]) == "false":
             continue
+        # **用实测验证过的 `form_id`**，不用表名推导值。推导值的大小写经常不对
+        # （`AR_MATCK` vs 实际的 `AR_Matck`），会让整批探测报「业务对象不存在」，
+        # 被误判成「这单没有行级键」。
+        rec["form_id"] = builder.VERIFIED_FORM_ID.get(rec["name"], rec["form_id"])
         head = rec.get("pk") or (rec["entities"][0].get("pk") if rec["entities"] else "")
         if not head:
+            # 无主键对象（视图/联表）：本来就给不出 `order_string`，不是测量失败。
+            # 单独记进 `no_head_key` 统计，别算进 failed 里污染覆盖率。
+            no_head.append(rec["name"])
             continue
         targets.append((rec, head))
 
@@ -190,12 +258,18 @@ def main(argv: list[str] | None = None) -> int:
             return rec["name"], "", f"error: {exc}"[:60]
 
     measured: dict[str, str] = {}
+    # 「模块未购买」是第三种状态：`form_id` 存在、`query_metadata` 也成功，但**任何
+    # 数据查询都失败**（`名称为"日程管理"的模块/子系统未购买`）。这类不是「没测出
+    # 行级键」，而是本账套根本用不了这张单 —— 单独统计，别混进 failed 里当成待补测。
+    unlicensed: list[str] = []
     stats = {"row": 0, "head_only": 0, "failed": 0}
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         for name, order, note in pool.map(run, targets):
             if order:
                 measured[name] = order
                 stats["row" if "," in order else "head_only"] += 1
+            elif note == "unlicensed":
+                unlicensed.append(name)
             else:
                 stats["failed"] += 1
 
@@ -216,13 +290,38 @@ def main(argv: list[str] | None = None) -> int:
             measured[name] = previous[name]
             carried += 1
 
-    # 覆盖率过低基本只可能是认证/网络问题，宁可报错退出也不写坏数据。
+    # 多个中文名可能共用一个 `form_id`（「坏账损失单 / 坏账收回单 / 应收核销单」都是
+    # `AR_MATCK`；三个「预警条件」都是 `PUR_WARNCONDITION`）。这时只要其中任一别名
+    # 测出来，其余别名**必然同构** —— 同一个物理对象、同样 8 个实体。直接继承，
+    # 不必重复探测（也修掉「探名时回读的中文名与别名不一致」导致的漏测）。
+    by_form_id: dict[str, str] = {}
+    for name, order in measured.items():
+        rec = next((r for r in all_recs if r["name"] == name), None)
+        if rec:
+            by_form_id.setdefault(rec["form_id"], order)
+    inherited = 0
+    for rec, _head in targets:
+        name = rec["name"]
+        if name not in measured and rec["form_id"] in by_form_id:
+            measured[name] = by_form_id[rec["form_id"]]
+            inherited += 1
+
+    # 覆盖率过低通常意味着认证/网络问题，宁可报错退出也不写坏数据。
+    # 但 `--only` 模式下目标是**故意挑出的难测对象**（上次没测出结果的那批），
+    # 覆盖率天然偏低，用它当故障信号会误伤 —— 那种情况看 carried 比例更准。
     coverage = len(measured) / len(targets) if targets else 0
-    if coverage < 0.5:
+    carried_ratio = carried / len(targets) if targets else 0
+    if args.only:
+        # --only：只要「沿用旧值」的比例没压倒性偏高，就是正常推进。
+        threshold_ok = carried_ratio < 0.9
+    else:
+        threshold_ok = coverage >= 0.5
+    if not threshold_ok:
         print(
             f"refusing to write: only {len(measured)}/{len(targets)} objects "
-            f"({coverage:.0%}) — likely an auth or connectivity problem, not a "
-            f"property of the account. Existing file left untouched.",
+            f"({coverage:.0%}, carried over {carried}) — likely an auth or "
+            f"connectivity problem, not a property of the account. "
+            f"Existing file left untouched.",
             file=sys.stderr,
         )
         return 2
@@ -233,8 +332,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(
         f"head+row: {stats['row']} · head only: {stats['head_only']} · "
-        f"failed: {stats['failed']} (carried over: {carried}) -> "
-        f"{OUT.relative_to(ROOT)}",
+        f"failed: {stats['failed']} (carried: {carried}, alias-inherited: "
+        f"{inherited}) · "
+        f"no head key: {len(no_head)} · module not purchased: "
+        f"{len(unlicensed)} -> {OUT.relative_to(ROOT)}",
         file=sys.stderr,
     )
     return 0

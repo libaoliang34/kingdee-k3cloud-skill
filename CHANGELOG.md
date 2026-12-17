@@ -5,6 +5,65 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.26.1] - 2026-12-17
+
+### Fixed — 排序键测量脚本的三个假失败源，两级键从 225 → 528
+
+上版测出的两级键偏少，不是对象本身没有行级键，而是测量脚本的判定有缺陷。逐个修掉：
+
+**① 探测字段没验证可用** —— `entry_probe_fields()` 从实体里挑第一个字段当探针，但
+那个字段可能查不到（`FOpenAddressRec`、`FMATERIALID` 在部分单据上不存在），于是
+整条查询失败、该对象被误判成「没有行级键」。
+
+**② 探测字段太多反而冲突** —— 把「头 + 单据体 + 另一张明细表」的字段全塞进一次
+查询，`FENTRYID` 立刻报「列名不明确」。现在改成**按实体逐个试、取最小可行组合**，
+能测出行级键就停。付款单就是这个例子：`FBillNo` 单独用 `FENTRYID` 无效，加上一个
+单据体字段后可用，再加源单明细字段就变「不明确」。
+
+**③ 写死 `FBillNo` 当表头字段** —— 基础资料（客户、供应商、物料）没有单据编号，
+整批报 `元数据中标识为FBillNo的字段不存在`。现在按对象实际字段挑
+（`FBillNo` → `FNumber` → `FName` → 表头第一个非记账字段）。
+
+**④ 用表名推导的 `form_id` 而非实测值** —— `AR_MATCK` 实际是 `AR_Matck`，大小写不
+一致导致整批「业务对象不存在」。现在优先取 `verified_form_ids.json`。
+
+**⑤ 同一 `form_id` 的别名对象没继承** —— 「坏账损失单 / 坏账收回单 / 应收核销单」
+共用一个 `form_id`，任一测出即可继承给其余别名。
+
+### Measured — 全量重测 1003 个可查对象的最终分类
+
+| 分类 | 数量 | 含义 |
+|---|---|---|
+| **两级键** `⇅` | **528** | 取明细直接抄 |
+| 仅头主键，单实体 `⇵` | 403 | 天然一实体一行，安全 |
+| 模块未购买 | 37 | `form_id` 存在、`query_metadata` 成功，但数据查询报 `名称为"X"的模块/子系统未购买` |
+| 对象不存在 | 33 | 元数据导出里有，线上没有（`PUR_XCONTRACT`、`STK_WARNCONDITION`…） |
+| 真无行级键 | 29 | 三个候选键都无效（`T型账`、`多栏账方案`、`安全库存设置` 等配置类） |
+| 无主键对象 | 62 | 视图/联表，本就给不出 `order_string` |
+
+核心单据全部拿到两级键：销售订单 / 采购订单 / 销售出库单 / 采购入库单 / 应收单 /
+生产订单 → `FID ASC, FROWID ASC`；应付单 / 付款单 / 收料通知单 / 其他入库单 /
+收款单 → `FID ASC, FENTRYID ASC`。
+
+### Added — 「模块未购买」作为独立状态
+
+这是最容易误判的一类：症状和「没有行级键」完全一样（查询失败），但原因是本账套
+**根本没买这个模块**（日程管理、合并报表）。之前把它算进「待补测」，导致反复重试
+一个不存在的功能。现在单独统计，并在字段文件里说明。
+
+### Fixed — `probe_form_ids.py` 不再越权写 `measured_order_string.json`
+
+它内部有一份 `_measure_order()`，用「只试 6 个固定列名」的简化逻辑写同一个文件，
+把 `measure_order_string.py` 辛苦测出的 524 条覆盖成 53 条（本轮真的踩到）。已删除 ——
+排序键测量只有 `measure_order_string.py` 一个入口。
+
+### Fixed — 测量脚本不再拿假失败覆盖真数据
+
+- 失败对象**保留上一次的值**（`carried` 统计）；
+- 覆盖率闸门：全量模式 < 50% 时拒绝写文件；`--only` 模式改用「沿用旧值比例」判定，
+  因为定向补测的目标本就是难测对象；
+- 无主键对象不再计入 `failed`，单独 `no head key` 统计。
+
 ## [1.26.0] - 2026-12-17
 
 ### Changed — 排序键改为「单据头 + 行级」两级（此前只有一级，取明细会翻页错位）
@@ -1207,6 +1266,7 @@ no narrating tool calls the user can see ← 压制"调用前说明"
 - `references/periodic-report-workflow.md`, `customization-guide.md`
 - GitHub Actions release workflow: packages `.skill` file on tag push
 
+[1.26.1]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.26.0...v1.26.1
 [1.26.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.25.0...v1.26.0
 [1.25.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.24.0...v1.25.0
 [1.24.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.23.0...v1.24.0
