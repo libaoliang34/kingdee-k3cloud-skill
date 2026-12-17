@@ -37,17 +37,31 @@
 | `scripts/check_references.py` | 校验所有 `references/...` 引用可达（`make refs`） |
 | `scripts/package_skill.sh` | 打 `.skill`，含私有文件泄漏反向校验 |
 | `registry.json` | 版本号，Skill 注册表读取 |
-
 ## 分层约定（改文档前先看）
 
 一个文件只负责一类问题：
 
-- 字段**是否可用 / 会不会 500** → `kingdee-k3cloud/references/shared/field-reference.md`
+- 字段**有哪些 / 在哪张单上叫什么 / form_id 怎么拼** → `kingdee-k3cloud/references/objects/`
+  （`fields/<form_id>.md` 是完整字段清单，按实体分节；行级/表头级靠实体分节表达）
+- 字段**能不能用 / 会不会 500 / 引用后缀怎么拼** → `kingdee-k3cloud/references/shared/field-reference.md`
 - 字段**该不该用 / 算不算换货** → `kingdee-k3cloud/references/rules/`
-- 字段**在哪张单上叫什么 / form_id 怎么拼** → `kingdee-k3cloud/references/objects/`（或 `query_metadata`）
 - 某任务**怎么做** → `kingdee-k3cloud/references/workflows/`
+  （通用主干固定是 `standard-query-procedure.md`，其余按场景分文件）
 
 同一判据不写两份：找到 owner 文件、在那里改，其余位置只引用路径。改完跑 `make refs`。
+
+**`references/objects/` 是生成物，不要手工编辑。** 它由两个脚本产出：
+
+```bash
+python3 scripts/probe_form_ids.py                    # 探名 + 可查性 + 排序键（需 MCP 在跑）
+python3 scripts/build_object_dictionary.py resources/*.html
+```
+
+三个实测数据文件决定字典里的 `✅` / `⚠️` / 排序键：
+`verified_form_ids.json`（真实 ID）、`verified_queryable.json`（能不能查）、
+`measured_order_string.json`（元数据没声明主键时实测出的排序列）。
+手写结论**无法在重新生成后存活** —— 需要长期保留的实测事实写进
+`references/shared/account-facts.md`。
 
 **引用一律写完整路径** `` `references/<层>/<文件>.md` ``，不写裸文件名 —— Agent 会把
 引用直接变成 `skill_view(file_path=...)`，裸名在分发包里解析不到。

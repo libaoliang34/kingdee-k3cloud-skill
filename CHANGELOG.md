@@ -5,6 +5,76 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.25.0] - 2026-12-17
+
+### Added — 实测可用性：`⚠️` 标记出 685 个查不到的对象
+
+对活账套逐个 `query_metadata` 核了全部 1750 个对象的 `form_id`，结果：
+
+| 状态 | 数量 | 含义 |
+|---|---|---|
+| 可查 | 1065 | 正常 |
+| **不可查** | **685** | 元数据导出里有表结构，线上报「业务对象不存在」 |
+
+不可查的多半是**本账套没部署/没启用的插件单据**（`BGP_*` 药品流向、`KDF_T_*` 二开单、
+部分 `STK_STKCOUNT*` 盘点单）。问题在于其中 **147 个是 hot 级、已有完整字段清单** ——
+Agent 会拿着一张查不到的单去构造查询，然后 500 或 0 行。
+
+处理：
+
+- `objects/index.md` 与其他域文件的 `form_id` 列新增 `⚠️` 标记（实测查不到）；
+  `✅` 保留原义（实测可查的权威 ID）；
+- 不可查对象的字段文件顶部加**红色警示**，说明字段来自表结构、不要拿去构造查询；
+- 新增 `objects/verified_queryable.json`（1750 条实测记录）。
+
+### Fixed — 121 个视图补上排序键（此前是空）
+
+`V_*` 视图在元数据导出里没有「主外键」段，所以生成器给不出 `order_string`。但物理表
+往往仍有 `FID` / `FNumber`。对 59 个「可查但无排序键」的对象逐个实测，53 个找到可用
+列（`FID` 38 / `FNumber` 9 / `FEntryID` 4 / `FCreateDate` 2），加上名字对齐后共 121
+个视图补上排序键。
+
+有排序键的对象：**1673/1750**；可查对象中无排序键的只剩 **9** 个。
+
+新增 `objects/measured_order_string.json`。
+
+### Fixed — `field-reference.md` 把 `FAmount` 标成「表头级」是错的
+
+实测（`SAL_SaleOrder`，同一单 30 行）：`FAmount` 逐行不同（512.82 / 1025.64 / 1282.05…）
+—— 是**行级原币未税金额**；真正的表头级是 `FBillAmount_LC`（30 行全同）。
+
+而 `objects/fields/SAL_SaleOrder.md` 把 `FAmount` 放在「销售订单-订单明细_F」实体节
+—— **字典是对的**。这条印证了字段层次的可靠判据是**实体分节**，不是 `_H`/`_D` 后缀
+也信文字描述。
+
+### Changed — 标准取数流程移出 `SKILL.md`，成为 workflow 主干
+
+`SKILL.md` 的 `## Procedure` 原有 73 行（0→8 步完整流程），违反仓库自己的分层约定
+「某任务怎么做 → `references/workflows/`」。现改为：
+
+- 新增 `references/workflows/standard-query-procedure.md` —— 完整 0→8 步，含每步的
+  准入条件、该开哪个文件、末尾一张「与其他 workflow 的分工」表（哪个场景插在哪一步）；
+- `SKILL.md` 的 `## Procedure` 收缩为入口 + 最贵的三条（不猜 `form_id`、必开字段清单、
+  必传 `order_string`），细节不重复。
+
+### Changed — 明确 `objects/` 与 `field-reference.md` 的分工
+
+两处都加了对称说明，消除「两份字段描述谁对」的歧义：
+
+| 想知道 | 文件 |
+|---|---|
+| 这张单**有哪些字段**、行级还是表头级 | `references/objects/fields/<form_id>.md` |
+| 字段**能不能用**、会不会 500 | `references/shared/field-reference.md` |
+| 引用字段**后缀怎么拼**（`.FName` / `.FDataValue`） | `field-reference.md` §十一 —— **字典只有裸键名，0 处点号路径** |
+
+所以**不能**用字典替代 `field-reference.md`：字典说「有什么」，说不出「不能用」和
+「怎么拼」。同理也不能反向替代 —— 字典的 757 份字段清单远比文档里的示例表全。
+
+### Fixed — `object-model.md` 的统计数字全面过期
+
+对象数 1342 → 1750、视图 89 → 123、无主键 93 → 130、主键分布全部重算，并修掉一处
+指向不存在的 `references/objects/forms.md` 的引用。
+
 ## [1.24.0] - 2026-12-17
 
 ### Added — 补齐供应链模块（此前标注为「完全缺失」）
@@ -1071,6 +1141,7 @@ no narrating tool calls the user can see ← 压制"调用前说明"
 - `references/periodic-report-workflow.md`, `customization-guide.md`
 - GitHub Actions release workflow: packages `.skill` file on tag push
 
+[1.25.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.24.0...v1.25.0
 [1.24.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.23.0...v1.24.0
 [1.23.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.22.0...v1.23.0
 [1.22.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.21.0...v1.22.0

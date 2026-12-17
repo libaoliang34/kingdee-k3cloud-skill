@@ -281,9 +281,13 @@ def _load_verified() -> dict[str, str]:
     会让 diff 变成噪音，也没法被 `probe_form_ids.py` 自动维护。放在 objects/ 下与
     其余生成物同生命周期。
     """
+    return _load_json_map("verified_form_ids.json")
+
+
+def _load_json_map(name: str) -> dict[str, str]:
     path = Path(__file__).resolve().parent.parent / (
-        "kingdee-k3cloud/references/objects/verified_form_ids.json"
-    )
+        "kingdee-k3cloud/references/objects"
+    ) / name
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -319,6 +323,15 @@ def key_of(keys: set[str], wanted: tuple[str, ...]) -> str:
 # 生成。加载失败（文件不在、JSON 坏）时退化为空表 —— 生成器仍能跑，只是全部用表名
 # 推导值，所以这里**不要**让异常冒出去。
 VERIFIED_FORM_ID: dict[str, str] = _load_verified()
+
+# 实测「这个对象到底能不能查」。`false` = 元数据里有、但 `query_metadata` 报业务对象
+# 不存在 —— 通常是**运行时未见过的插件单据/视图**（没启用、没部署、或被删）。
+# 生成器据此标记字段清单不可信，避免 Agent 拿着一张查不到的单据去构造查询。
+VERIFIED_QUERYABLE: dict[str, str] = _load_json_map("verified_queryable.json")
+
+# 元数据没声明主键、但实测能排序的对象（中文名 → `order_string`）。
+# 大多落在视图上：`V_*` 没有「主外键」段，但物理表往往仍有 `FID` / `FNumber`。
+MEASURED_ORDER: dict[str, str] = _load_json_map("measured_order_string.json")
 
 
 def candidate_form_id(table: str, name: str = "") -> str:
@@ -383,7 +396,15 @@ def order_string_of(rec: dict) -> str:
     `FNOSUCHFIELD ASC` 与 `BD_MATERIAL` 上的 `FID ASC` 都返回
     `列名 'X' 无效`（外层是 `Result`，没有 `rows`）。所以这个串写错**不会报错**，
     只会让结果整体变成「查不到」。
+
+    三级取值：
+    1. `MEASURED_ORDER[中文名]` —— 元数据没声明主键、但实测能排序的（多为 `V_*` 视图，
+       物理表仍有 `FID`/`FNumber`）；
+    2. 「主外键」段的 `PK` 列名 —— 元数据声明的那个；
+    3. 空串 —— 真的没有可用排序列，调用方要么接受不排序，要么先实测。
     """
+    if rec["name"] in MEASURED_ORDER:
+        return MEASURED_ORDER[rec["name"]]
     pk = rec.get("pk", "")
     return f"{pk} ASC" if pk else ""
 
@@ -414,6 +435,21 @@ def better(new: dict, cur: dict) -> bool:
 
 # --- rendering ---------------------------------------------------------------
 
+def _id_mark(rec: dict) -> str:
+    """`form_id` 前缀标记：`✅` 实测可查、`⚠️` 实测**不可查**、空 = 未实测。
+
+    「不可查」不是猜的：`probe_form_ids.py` 对这个 ID 调过 `query_metadata`，服务端
+    报了业务对象不存在。这类对象多半是**本账套没部署/没启用的插件单据**，元数据导出
+    里有它的表结构，但线上根本查不到。
+    """
+    q = VERIFIED_QUERYABLE.get(rec["name"])
+    if q == "false":
+        return "⚠️ "
+    if rec["name"] in VERIFIED_FORM_ID:
+        return "✅ "
+    return ""
+
+
 FIELD_INTRO = """# 字段清单 · {name}
 
 > `{form_id}` · 类型 {kind} · {nfields} 个字段 / {nents} 个实体。
@@ -424,7 +460,15 @@ FIELD_INTRO = """# 字段清单 · {name}
 
 def render_field_file(rec: dict) -> str:
     meta = []
-    if rec["name"] in VERIFIED_FORM_ID:
+    if VERIFIED_QUERYABLE.get(rec["name"]) == "false":
+        # 放在最前面：这张单查不到，下面的字段清单一个也用不上。
+        meta.append(
+            f"> 🔴 **本账套查不到这个对象。** 实测 `query_metadata(\"{rec['form_id']}\")` "
+            f"报「业务对象不存在」—— 多半是没部署/没启用的插件单据。\n"
+            f"> 下列字段来自元数据导出的**表结构**，仅作参考；不要拿它构造查询，"
+            f"先确认这张单在本账套是否存在（`references/shared/account-facts.md`）。"
+        )
+    elif rec["name"] in VERIFIED_FORM_ID:
         meta.append(
             f"> ✅ **此 ID 已实测验证**（表名推导出的是 `{rec['form_id_derived']}`）"
         )
@@ -523,10 +567,8 @@ def render_domain(stem: str, items: list[dict], total: int) -> str:
         "|---|---|---|---|---|---|---|",
     ]
     for r in items:
-        # ✅ = 实测验证过的 ID（表名推不出来）；无标记 = 按表名推导，可能偏
-        verified = "✅ " if r["name"] in VERIFIED_FORM_ID else ""
         out.append(
-            f"| {r['name']} | {verified}`{r['form_id']}` | {r['kind']} | "
+            f"| {r['name']} | {_id_mark(r)}`{r['form_id']}` | {r['kind']} | "
             f"{r['date'] or '—'} | {r['status'] or '—'} | "
             f"{order_string_of(r) or '—'} | {r['nfields']} |"
         )
@@ -619,9 +661,8 @@ def render_index(recs: list[dict], domains: dict[str, list[dict]]) -> str:
     out.append("| 对象 | `form_id` 候选 | 实体表 | 类型 | 日期 | 状态 | 排序键 | 字段数 | 业务域 |")
     out.append("|---|---|---|---|---|---|---|---|---|")
     for r in sorted(recs, key=lambda r: (r["domain"], r["name"])):
-        verified = "✅ " if r["name"] in VERIFIED_FORM_ID else ""
         out.append(
-            f"| {r['name']} | {verified}`{r['form_id']}` | `{r['table']}` | {r['kind']} | "
+            f"| {r['name']} | {_id_mark(r)}`{r['form_id']}` | `{r['table']}` | {r['kind']} | "
             f"{r['date'] or '—'} | {r['status'] or '—'} | "
             f"{order_string_of(r) or '—'} | {r['nfields']} | "
             f"[{r['domain']}]({r['domain']}.md) |"
@@ -639,10 +680,16 @@ README = """# 对象字典（本账套）
 >
 > | 想知道 | 去哪里 |
 > |---|---|
-> | 某个 `form_id` 有哪些键、哪些必填、枚举值是什么 | `query_metadata(form_id)`（唯一权威） |
-> | 哪些键会 500、哪些会静默返错数 | `../shared/field-reference.md` |
+> | 某个 `form_id` 有哪些键、哪些必填、枚举值是什么 | 本目录（离线索引）；**权威**仍是 `query_metadata(form_id)` |
+> | **哪些键不能用、会 500** | `../shared/field-reference.md` |
+> | 引用字段**后缀怎么拼**（`.FName` / `.FNumber` / `.FDataValue`） | `../shared/field-reference.md` §十一 —— **本目录只有裸键名，没有点号路径** |
 > | 该用哪个字段统计、扣不扣退货 | `../rules/sales-business-rules.md` |
 > | 参数怎么传、分片怎么分 | `../shared/large-query-strategy.md` |
+>
+> **本目录与 `field-reference.md` 的分工**：这里回答「**有什么**」，那里回答
+> 「**能不能用**」。字段表只有 `标识 / 标题 / 类型 / 常用` 四列 —— 没有「行级 /
+> 表头级」列，层次靠**实体分节**表达（落在 `订单明细` 节就是行级）。刻意如此：金蝶的
+> `_H` / `_D` / `_E` 后缀规律反例太多，按实体分节比按后缀猜可靠。
 >
 > **为什么还要它。** 用户说「查一下其他应收单的明细」时，从零开始要「猜 form_id →
 > 报业务对象不存在 → 再猜 → 查元数据 → 发现字段在单据体里」。本目录把前两步变成

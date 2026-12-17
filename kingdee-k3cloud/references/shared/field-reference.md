@@ -1,11 +1,32 @@
 # 字段参考（多部署样本汇编）
 
-> **本文件负责：** 各表单有哪些字段可用、哪些会 500、字段级命名陷阱（引用后缀、
-> 辅助资料、弹性字段、行级/表头级、跨表单差异）。
+> **本文件负责：** 各表单有哪些字段**不能用**、为什么（500 / 静默错数）、字段级命名
+> 陷阱（引用后缀 `.FName` / 辅助资料 `.FDataValue` / 弹性字段 / 行级 vs 表头级 /
+> 跨表单差异）。
 >
-> **本文件不负责：** 业务口径（→ `references/rules/sales-business-rules.md`）、查询与导出策略
-> （→ `references/shared/large-query-strategy.md`）、错误归因（→ `references/shared/common-errors.md`）、
-> `FilterString` 两种形式（→ `references/shared/filter-string-forms.md`）。
+> **本文件不负责：** 某个 `form_id` **有哪些字段**（→ `references/objects/fields/<form_id>.md`）。
+> 字典是从本账套元数据导出生成的**完整字段清单**，按实体分节，比本文的示例表全；
+> 但字典**不含**「会 500」「该用哪个」「引用后缀怎么拼」这三类判断 —— 那正是本文的
+> 存在理由。
+>
+> 业务口径 → `references/rules/sales-business-rules.md`；查询与导出策略 →
+> `references/shared/large-query-strategy.md`；错误归因 →
+> `references/shared/common-errors.md`；`FilterString` 两种形式 →
+> `references/shared/filter-string-forms.md`。
+
+## 与对象字典的分工（先看这张表，省一次全文件搜索）
+
+| 想知道 | 去哪个文件 |
+|---|---|
+| 这张单**有哪些字段**（含明细字段、按实体分组） | `references/objects/fields/<form_id>.md` |
+| 这个字段**是行级还是表头级** | 同上 —— 看它落在哪个实体节：`订单明细` 节 = 行级，`基本信息` 节 = 表头级 |
+| 这个字段**能不能用**、会不会 500 | **本文件** §一–§十的「❌ 禁用字段」 |
+| 引用字段**后缀怎么拼**（`.FName` / `.FNumber` / `.FDataValue`） | **本文件** §十一（字典只有裸键名，**没有**点号路径） |
+| 金额**该用哪个、要不要去重** | **本文件** §十三 |
+
+> 字典的字段表只有 `标识 / 标题 / 类型 / 常用` 四列，**没有**「行级表头级」这一列
+> —— 层次靠实体分节表达。这是刻意设计：金蝶的 `_H` / `_D` / `_E` 后缀规律反例太多，
+> 按实体分节比按后缀猜可靠。
 
 ## 🔴 先读这条：本文件不是"本实例已验证"
 
@@ -63,7 +84,7 @@
 | `FCreateDate` | 创建时间 | 系统自动，精确到毫秒 |
 | `FDocumentStatus` | 单据状态 | Z=暂存, A=创建, B=审核中, C=已审核; **D 的语义因表单而异**：`SAL_SaleOrder` 为 `重新审核`，应收单为 `作废`。查询时以 `query_metadata` 返回的 `Extends` 为准。 |
 | `FAllAmount` | 含税合计 | ⚠️ **行级字段**，同一单号多行会重复 |
-| `FAmount` | 未税金额 | 表头级 |
+| `FAmount` | 未税金额（**行级**，原币） | 实测 2026-12-17：同一单逐行不同；表头级是 `FBillAmount_LC`（各行恒同） |
 | `FTaxAmount` | 税额 | 表头级 |
 | `FCustId.FName` | 客户名称 | 关联字段 |
 | `FCustId.FNumber` | 客户编号 | 关联字段 |
@@ -81,7 +102,7 @@
 |-----------|---------|
 | `FCustomerID` | `FCustId.FName` 或 `FCustId.FNumber` |
 | `FCustomerId` | 同上（大小写也不对） |
-| `FSaleAmount` | `FAllAmount`（行级）或 `FAmount`（表头） |
+| `FSaleAmount` | `FAllAmount`（行级·价税合计）或 `FAmount`（行级·未税）；表头级用 `FBillAllAmount_LC` / `FBillAmount_LC` |
 | `FApproveStatus` | `FDocumentStatus` |
 | `FSaleOrderEntry` | 非字段名，明细通过行级重复记录体现 |
 | `FTotalAmount` | 不存在，需按 FBillNo 分组自行汇总 |

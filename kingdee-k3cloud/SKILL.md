@@ -81,11 +81,17 @@ the one reference that matches the task with
 |---|---|---|
 | **口径** | `references/rules/` | 业务口径的**唯一**来源：状态默认值、字段选型、净销售、分类层级、组织对照 |
 | **通用** | `references/shared/` | 跨任务共用的方法与契约：澄清、交付、参数写法、结果契约、字段陷阱、错误归因、元数据模型 |
-| **流程** | `references/workflows/` | 一个任务一个文件：日报、分析、库存、追踪、导出、对账、写操作、凭证 |
-| **对象** | `references/objects/` | 本账套有哪些对象、`form_id` 候选、日期/状态键（**账套私有，不在分发包内**） |
+| **流程** | `references/workflows/` | 一个任务一个文件。**入口固定为 `standard-query-procedure.md`**（通用 0→8 步），其余是专项流程（日报、分析、库存、采购、追踪、导出、对账、写操作、凭证…） |
+| **对象** | `references/objects/` | 本账套有哪些对象、`form_id`、日期/状态/排序键、**全部字段**（**账套私有，不在分发包内**） |
 
-**判据只有一条：一个文件只负责一类问题。** 字段**是否可用**在 `shared/field-reference.md`，
-字段**该不该用**在 `rules/`，字段**在哪张单上叫什么**在本账套的 `objects/`。
+**判据只有一条：一个文件只负责一类问题。**
+
+| 问题 | owner 文件 |
+|---|---|
+| 这张单**有哪些字段**（含明细）、行级还是表头级 | `references/objects/fields/<form_id>.md` |
+| 字段**能不能用**、会不会 500、引用后缀怎么拼 | `references/shared/field-reference.md` |
+| 字段**该不该用**（业务口径） | `references/rules/` |
+| 某个任务**怎么做**（步骤顺序） | `references/workflows/` |
 
 ### 路由表
 
@@ -107,6 +113,7 @@ the one reference that matches the task with
 | **公司简称 → 组织全称**；“我司”/“总部”/“子公司” | `references/rules/org-structure.md` |
 | 组织是全资/控股？属于哪个业务板块 | `references/rules/org-structure.md` §五 |
 | 经营日报 | `references/workflows/daily-report-workflow.md` |
+| **标准取数流程（0→8 步，所有任务的主干）** | `references/workflows/standard-query-procedure.md` |
 | 销售分析（按客户/业务员/产品） | `references/workflows/sales-analysis-workflow.md` |
 | 周期性报表（周报/月报/对比/Top N；**跨年月度趋势 + 同环比 + 经营建议**走 §七） | `references/workflows/periodic-report-workflow.md` |
 | 库存总览 / 预警 / 呆滞 / 单物料 | `references/workflows/inventory-analysis-workflow.md` |
@@ -431,76 +438,26 @@ tool call; the MCP tools write csv/ndjson only, never `.xlsx`.
 
 ## Procedure
 
-> **贯穿全程的三条**（每一步都要做，不是只在开头做一次）：
->
-> 1. **全程中文** —— 思考、说明、结论都用中文（规则 0）。**思考也要中文**，
->    第一句就用中文起头。
-> 2. **开工前先给计划块** —— 多步任务先列「几步 / 每步什么工具 / 怎么算」，
->    用户看过再动手（规则 1）；格式与消息节律见 `SOUL.md` §2.3–§2.4。
-> 3. **每一步先写 `执行块`（`N️⃣` 标题 + `🏃` 行）、再发调用、再补一句中文小结** ——
->    展示格式见 `SOUL.md` §2.5–§2.6；金蝶工具是延迟工具，调用必须经 `tool_call`
->    桥接（规则 2）。**不要只写 `Used 2 tools` 这类无信息量的过场。**
->    结果块里的业务信息（行数 / `is_exact` / 完整性）见
->    `references/shared/delivery-rules.md` §一。
+**完整流程在 `references/workflows/standard-query-procedure.md`（0→8 步）。**
+这里只留入口和最贵的三条 —— 细节一律不重复，同一判据写两份必然走形。
 
-0. **Clarify before you query.** Check every condition the answer depends on — 时间范围、
-   业务对象（哪张单据）、组织/部门/客户、口径（含税?本位币?扣不扣退货?）。
-   任何一项缺失或不确定，**先给用户真实候选项让他选**，不要开工。
-   销售类问题同时读 `references/rules/sales-business-rules.md` 确认默认口径。
-   见 `references/shared/clarification-rules.md` §一。
-1. **Confirm the form.** 三处查 ID，按可靠性排序，**命中即停**：
-   1. `references/shared/account-facts.md`「表单 ID 核对结果」—— 本账套已验证过的；
-   2. `references/objects/index.md` —— 本账套全量对象总表（1342 个），按中文名搜；
-   3. 上面的 Form IDs 表 —— 跨账套常见值，**必须**再用一次 `query_metadata` 确认。
-   同时从同一行抄下**日期键与状态键的拼法**（规则 4.5）。
-   这些文件都可缺失：`account-facts.md` 是本地私有，`objects/` 是账套私有导出。
-   **缺失时就地 `query_metadata`，不要报错，也不要凭 Form IDs 表硬上。**
-   - **要写 `field_keys` 或过滤串时，先开该单的字段文件**：
-     `references/objects/fields/<form_id>.md`。它按实体分节 —— 第 1 节是单据头，
-     之后是单据体 / 子单据体（**明细字段在这里**）。组织、客户、日期在单据头；
-     物料、数量、单价、金额、税额在单据体。**不要用别的单据的字段名套**，
-     跨表单同名不同义、甚至不存在，都用 500 或 0 行结账。
-   - **提到任何分类名（`A1-UV`、`AT1BH`、`NOR定制片`、`离焦镜` …）时，先查
-     `references/shared/account-facts.md` 的「分类值字典」。** 本账套的分类值既有编码也有中文名，
-     **不能从字面形态判断** ——`A1-UV` 看起来像产品代号，实际是四级分类值
-     `手术产品/人工晶状体/非球面晶体/A1-UV`。字典命中就直接用，不要重新推断，
-     更不要改成 `FMaterialId.FName like` 去查物料名称。
-   - **报「业务对象不存在」时不要连猜三个名字。** 去 `references/objects/index.md` 按
-     中文名搜候选，再 `query_metadata` 取返回的 `Id`。**换大小写救不回来** —— 名称匹配
-     是大小写不敏感的，报错说明名字本身错（本账套 `T_AR_RECEIVABLE` 的权威值是
-     `AR_receivable`，与表名候选不同，但大写写法同样能查到）。
-2. **Decide the shape of the answer.** A list/detail question gets the column grid; a
-   汇总/分析/排名/趋势/对比 question gets the computed result and its basis. Do not ship 29
-   columns when the question asked for a number.
-3. **Estimate.** For spans over a week call `count_bill(form_id, filter_string)`.
-   **one form + one date range = one call, no matter how long the span.** Do NOT shard by
-   month. `is_exact: false` → narrow the **filter**, never re-shard and sum.
-   例外：`estimated_rows` 恰好等于 5000 是封顶而非真实量级（大跨度必然如此），
-   此时不要拆月累加、也不要反复重试，直接进第 4 步落盘，事后用基线对账。
-4. **Fetch.** 按 `references/shared/large-query-strategy.md` 的跨度表选工具：
-   小结果用 `query_bill_json`；**汇总类用 `query_bill_range(chunk="week")`**；
-   不聚合的明细列表才用 `query_bill_to_file`。跨度不是拆查询的理由。
-   **同时传 `order_string`（规则 5 第 6 条）** —— 主键从
-   `references/objects/index.md` 的「排序键」列抄，常见单据就是 `FID ASC`。
-   漏传时翻页会重行/漏行且不报错。
-5. **Follow truncation.** `truncated: true` carries `next_start_row` — continue from
-   there, or narrow the range. `exhausted: false` on the bulk tools means the same thing.
-   判据见 `references/shared/mcp-result-contract.md` §三。
-   **`row_count: 0` 先核 `order_string`**：写错的排序键返回 `{"Result": ...列名无效...}`，
-   外层没有 `rows`，会被误当成"确实没数据"。
-6. **Drill down.** `view_bill(form_id, number=...)` for one bill's full structure.
-7. **Act.** Load `references/workflows/write-operations.md` first — the 7 write tools need a
-   template from `view_bill` and a status check before you touch them. Then
-   `save_bill` → `submit_bill` → `audit_bill`（`numbers` 或 `ids`，均为逗号分隔字符串）；
-   `push_bill` 下推；`execute_operation` 跑命名操作（禁用/反禁用）。
-8. **Deliver.** Aggregate in code, present the final report exactly as `SOUL.md`
-   §2.7 defines it (统计口径 / 执行结果 / 验证情况 / 遗留问题 / 生成文件表格),
-   and write anything over ~20 rows to a file instead of dumping it into the
-   conversation. **金蝶报表的必填分期口径（跨度 ≥ 2 个月必填月度分析）
-   与一份完整范例见 `references/workflows/report-example.md`。** 报告必须带：
-   口径说明（日期字段、状态过滤、统计字段、是否扣退货 —— 规则 4）；每个导出文件的
-   行数、真实 `path` 与落盘目录（`references/shared/delivery-rules.md` §三）；
-   `MEDIA:` 只写工具返回的绝对路径，绝不伪造（`SOUL.md` §2.8）。
+按顺序：`0 澄清` → `1 确认 form_id`（含抄日期键/状态键/排序键、开字段清单）
+→ `2 定答案形态` → `3 估量` → `4 取数` → `5 处理截断` → `6 下钻`
+→ `7 写操作` → `8 交付`。
+
+在这条主干的三个位置，**必须先停下做对**：
+
+1. **第 1 步不许猜 `form_id`。** 查 `references/objects/index.md`：`✅` 实测可用、
+   `⚠️` 实测**查不到**（插件未部署，换单或问用户）、无标记需 `query_metadata` 确认。
+   同时抄下日期键、状态键、排序键三个值。
+2. **第 1.1 步必开字段清单** `references/objects/fields/<form_id>.md`，按实体分节看
+   明细字段在哪。字典只说「有什么」，**说不出哪些会 500** —— 禁用字段查
+   `references/shared/field-reference.md` §十一/§十二。
+3. **第 4 步必须传 `order_string`**（规则 5 第 6 条）。漏传时翻页重行/漏行且不报错；
+   写错的排序键返回 `列名无效` 且外层没有 `rows`，会被误当成「确实没数据」。
+
+遇到具体场景（日报、周报、销售分析、库存、采购、对账、导出、凭证…）时，
+按该文件末尾的「与其他 workflow 的分工」表插入专项流程。
 
 ## Pitfalls
 

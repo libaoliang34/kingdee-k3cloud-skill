@@ -40,6 +40,8 @@ ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = ROOT / "resources"
 OBJECTS = ROOT / "kingdee-k3cloud/references/objects"
 OUT = OBJECTS / "verified_form_ids.json"
+QUERYABLE = OBJECTS / "verified_queryable.json"
+ORDER_OUT = OBJECTS / "measured_order_string.json"
 
 GENERIC_ORM = {"BillHead", "BillEntry", "BaseData", "BillHeadBase"}
 
@@ -150,11 +152,76 @@ def main() -> int:
     print(
         f"verified {len(verified)} override(s) -> {OUT.relative_to(ROOT)}", file=sys.stderr
     )
+
+    # 「这个对象到底能不能查」—— 与 ID 是两件事。元数据导出里有表结构、`form_id`
+    # 也推对了，但线上可能因为插件没部署而查不到。只记录实测结论，不猜。
+    queryable: dict[str, str] = {}
+    for name, cands in per_object.items():
+        tried = [c for c in cands if c in answers]
+        if not tried:
+            continue
+        queryable[name] = "true" if any(answers[c]["ok"] for c in tried) else "false"
+    QUERYABLE.write_text(
+        json.dumps(dict(sorted(queryable.items())), ensure_ascii=False, indent=1) + "\n",
+        encoding="utf-8",
+    )
+    n_bad = sum(1 for v in queryable.values() if v == "false")
+    print(
+        f"queryable: {len(queryable) - n_bad} yes / {n_bad} no -> "
+        f"{QUERYABLE.relative_to(ROOT)}",
+        file=sys.stderr,
+    )
     if ambiguous:
         print(f"{len(ambiguous)} ambiguous, skipped:", file=sys.stderr)
         for line in ambiguous[:20]:
             print(f"  {line}", file=sys.stderr)
+    _measure_order(builder, recs, answers)
     return 0
+
+
+ORDER_COLUMNS = ("FID", "FEntryID", "FBillNo", "FNumber", "FCreateDate", "FDate")
+
+
+def _measure_order(builder, recs: list[dict], answers: dict[str, dict]) -> None:
+    """给「元数据没声明主键、但线上查得到」的对象实测一个排序列。
+
+    视图（`V_*`）在导出里没有「主外键」段，所以生成器给不出 `order_string`。但物理
+    表往往仍有 `FID` / `FNumber`。逐个试，第一个不报错的就记下来 —— 不排序的翻页
+    会静默错位，比没有排序键更危险。
+    """
+    from mcp_probe import Session  # type: ignore[import-not-found]
+
+    measured: dict[str, str] = {}
+    for rec in recs:
+        fid = rec["form_id"]
+        if answers.get(fid, {}).get("ok") is False:
+            continue  # 查不到就不必谈排序
+        if rec.get("pk"):
+            continue  # 元数据已给出主键，不需要实测
+        for col in ORDER_COLUMNS:
+            try:
+                data = Session().call(
+                    "query_bill_json",
+                    {
+                        "form_id": fid,
+                        "field_keys": col,
+                        "order_string": f"{col} ASC",
+                        "top_count": 2,
+                    },
+                )
+            except Exception:  # noqa: BLE001 - 网络抖动，继续试下一列
+                continue
+            if not data.get("Result", {}).get("ResponseStatus", {}).get("Errors"):
+                measured[rec["name"]] = f"{col} ASC"
+                break
+    ORDER_OUT.write_text(
+        json.dumps(dict(sorted(measured.items())), ensure_ascii=False, indent=1) + "\n",
+        encoding="utf-8",
+    )
+    print(
+        f"measured {len(measured)} extra sort key(s) -> {ORDER_OUT.relative_to(ROOT)}",
+        file=sys.stderr,
+    )
 
 
 if __name__ == "__main__":
