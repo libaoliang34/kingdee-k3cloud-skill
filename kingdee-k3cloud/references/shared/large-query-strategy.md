@@ -140,23 +140,53 @@ result = query_bill_range(
 | `query_bill_range` | ✅ | 每个分片内部仍翻页，**必传** |
 | `count_bill` | ❌ | 只数行数，不翻页 |
 
-**填什么：该单据的主键 + 空格 + `ASC`。**
+**填什么：`<单据头主键> ASC, <行级键> ASC` —— 两级，不是一级。**
 
-主键从元数据「主外键」段的 `PK` 列名取，**它就是 `count_bill` 的 `key_field`**：
+一级不够。`order_string` 变成 SQL `ORDER BY`，只有排序键在**返回的每一行**上都唯一
+时才稳定。查明细时一个 `FID` 会返回**多行**（每行一条明细），头主键在这些行上重复，
+排序因此不唯一 —— 翻页照样重行/漏行，而**行数对得上、去重也发现不了**。
 
-| 单据 | 主键 | 推荐 `order_string` |
+行级键不能写死名字，取决于这次查询实际 join 了哪些实体（实测 2026-12-17）：
+
+| `field_keys` 的组合 | `FID ASC` | `+ FENTRYID` | `+ FDETAILID` | `+ FROWID` |
+|---|---|---|---|---|
+| 只有表头字段 | 可用 | **无效** | 无效 | 无效 |
+| 表头 + 单据体 | 可用 | 可用 | 无效 | 可用 |
+| 表头 + 单据体 + 单据体_F | 可用 | **不明确** | 无效 | **可用** |
+| 表头 + 税务明细实体 | 可用 | **不明确** | 可用 | **可用** |
+
+- `FENTRYID` 一旦 join 到第二张明细表就报 `列名 'FENTRYID' 不明确` —— 每张明细表都有
+  这一列。这是最容易踩的坑：`FMaterialId.FNumber + FTaxPrice` 这种最常见的组合就会炸。
+- `FROWID` 是**每行唯一 GUID**，能扛住多表 join，但基础资料 / 凭证上没有这一列。
+- `FDETAILID` 只在个别单据的税务 / 序列号明细上存在。
+
+所以**逐对象实测**，结果在 `references/objects/index.md` 的「排序键」列：
+
+| 标记 | 含义 | 取明细时 |
 |---|---|---|
-| 绝大多数单据（应收/应付/收付款/生产订单/核销…） | `FID` | `FID ASC` |
-| 物料 `BD_MATERIAL` | `FMATERIALID` | `FMATERIALID ASC` |
-| 客户 `BD_Customer` | `FCUSTID` | `FCUSTID ASC` |
-| 供应商 `BD_Supplier` | `FSUPPLIERID` | `FSUPPLIERID ASC` |
-| 组织机构 `ORG_Organizations` | `FORGID` | `FORGID ASC` |
-| 部门 `BD_Department` | `FDEPTID` | `FDEPTID ASC` |
-| 凭证 `GL_VOUCHER` | `FVOUCHERID` | `FVOUCHERID ASC` |
-| 资产卡片 `FA_Card` | `FALTERID` | `FALTERID ASC` |
+| `⇅` | 两级键（头 + 行级），如 `FID ASC, FROWID ASC` | **用这个**，翻页稳定 |
+| `⇵` | 只有头主键，如 `FID ASC` | 一单一行安全；**取明细会翻页错位** |
+| 空 | 无可用排序列 | 先实测，别盲翻页 |
 
-> **本账套逐对象的主键在 `references/objects/index.md` 的「排序键」列**（以及
-> `objects/<域>.md` 的「对象一览」）。上面只是最常查的几个；其余对象按表查，不要套 `FID`。
+`references/objects/fields/<form_id>.md` 顶部也写了该单的排序键，两级键会明确标注。
+
+**常见单据的两级键**（本账套实测）：
+
+| 单据 | `order_string` |
+|---|---|
+| 销售订单 `SAL_SaleOrder` | `FID ASC, FROWID ASC` |
+| 采购订单 `PUR_PurchaseOrder` | `FID ASC, FROWID ASC` |
+| 销售出库单 `SAL_OUTSTOCK` | `FID ASC, FROWID ASC` |
+| 采购入库单 `STK_InStock` | `FID ASC, FROWID ASC` |
+| 应收单 `AR_receivable` | `FID ASC, FROWID ASC` |
+| 凭证 `GL_VOUCHER` | `FVOUCHERID ASC, FENTRYID ASC` |
+
+> **仍是「一单一行」的查询**（例如只数单据张数、按单号列表）用 `⇵` 的头主键就够。
+> 判据是**返回的会不会有重复的业务主键**：会 → 必须用 `⇅`。
+
+**主键名因对象而异**，不要套 `FID`：物料 `FMATERIALID`、客户 `FCUSTID`、
+供应商 `FSUPPLIERID`、组织 `FORGID`、部门 `FDEPTID`、凭证 `FVOUCHERID`、
+资产卡片 `FALTERID`。逐对象的值查 `objects/index.md`。
 
 **主键是元数据声明，不等于物理列。** 实测（2026-12-17，30 个随机对象）：
 16/17 个排序键直接可用，**`BD_OPERATORGROUP` 的元数据 `PK` 是 `FOPERATORGROUPID`，
@@ -194,10 +224,12 @@ BD_MATERIAL + order_string="FID ASC" → 列名 'FID' 无效。
 
 | 场景 | 建议 |
 |---|---|
-| 普通单据查询 / 导出 | 主键 `ASC`（`FID ASC`）。最省事且一定稳定 |
-| 时间序报表（日报、趋势） | `"<日期键> ASC, <主键> ASC"` —— 日期键是该单自己的拼法 |
-| 只要最新几条 | 主键 `DESC`，或日期键 `DESC` + 主键 `DESC` |
-| 表体行数可能超单页（单月明细 > `page_size`） | 加表体主键：`"FID ASC, FEntryID ASC"`（字段名按该单据体实体的主键，常见 `FEntryID`） |
+| 只数单据张数、按单号列表（一单一行） | `⇵` 的头主键就够（如 `FID ASC`） |
+| **要明细行**（取物料/数量/金额/税额） | **必须**用 `⇅` 的两级键，从 `objects/index.md` 抄 |
+| 时间序报表（日报、趋势） | `"<日期键> ASC, <主键> ASC"`；要明细再加行级键 |
+| 只要最新几条 | 主键 `DESC`；有行级键时两个都写 `DESC` |
+
+判据是**返回的会不会有重复的业务主键**：会 → 两级键。
 
 > **不要指望 `FSeq`**（分录序号）：多数部署取不到它，见 §3.3。
 
@@ -207,6 +239,9 @@ BD_MATERIAL + order_string="FID ASC" → 列名 'FID' 无效。
 同一过滤条件连查两页（start_row=0 与 start_row=<上一页行数>，same order_string），
 两页的行键集合不应相交。相交就说明排序没生效（键写错了，或没传）。
 ```
+
+> 注意：相交**不一定**是排序键的错。业务数据本身可能有完全相同的行（同一物料同数量
+> 两行），那是真重复，不是翻页错位。判据是「相交的行在源单里是否真的只有一行」。
 
 ---
 

@@ -386,27 +386,60 @@ def shape(form: dict) -> dict | None:
 def order_string_of(rec: dict) -> str:
     """推荐给 `order_string` 的排序串；无法确定时返回空串。
 
-    **只到主键为止**（`<主键> ASC`），不拼表体主键：
-    - 主键在导出里唯一的可靠来源是「主外键」段的 `PK` 列名，它就是元数据
-      `PkFieldName`，也正是 `count_bill` 的 `key_field`；
-    - 表体级三级键（`+ FEntryID`）只在**表体行数超单页**时才需要，而它会让每条
-      明细行各自成序、单头字段的阅读顺序反而变乱；等真的遇到表体翻页错位再加。
+    **必须是「单据头主键 + 行级键」两级**，不能只有头主键。
 
-    实测（2026-12，AR_RECEIVABLE）：`FID ASC` 翻页前后页无重叠；`FID DESC` 生效；
-    `FNOSUCHFIELD ASC` 与 `BD_MATERIAL` 上的 `FID ASC` 都返回
-    `列名 'X' 无效`（外层是 `Result`，没有 `rows`）。所以这个串写错**不会报错**，
-    只会让结果整体变成「查不到」。
+    `order_string` 最终变成 SQL `ORDER BY`，`start_row` 变成 `OFFSET`。只要排序键
+    在返回的每一行上不唯一，翻页就可能重复一行、同时漏掉另一行 —— **行数还对得上**，
+    去重也发现不了。而取明细时一个 `FID` 会返回**多行**（每行一条明细），头主键在
+    这些行上是重复的，排序因此不唯一。
 
-    三级取值：
-    1. `MEASURED_ORDER[中文名]` —— 元数据没声明主键、但实测能排序的（多为 `V_*` 视图，
-       物理表仍有 `FID`/`FNumber`）；
-    2. 「主外键」段的 `PK` 列名 —— 元数据声明的那个；
-    3. 空串 —— 真的没有可用排序列，调用方要么接受不排序，要么先实测。
+    行级键不能写死名字，取决于这张单实际 join 了哪些实体：
+
+    | `field_keys` 的组合 | `FID ASC` | `+ FENTRYID` | `+ FDETAILID` | `+ FROWID` |
+    |---|---|---|---|---|
+    | 只有表头字段 | 可用 | **无效** | 无效 | 无效 |
+    | 表头 + 单据体 | 可用 | 可用 | 无效 | 可用 |
+    | 表头 + 单据体 + 单据体_F | 可用 | **不明确** | 无效 | 可用 |
+    | 表头 + 税务明细实体 | 可用 | **不明确** | 可用 | 可用 |
+
+    `FENTRYID` 一旦 join 到第二张明细表就报 `列名 'FENTRYID' 不明确`（每张明细表
+    都有这一列）；`FROWID` 是每行唯一 GUID，能扛住多表 join，但基础资料/凭证上没有。
+    所以只能**逐对象实测**，结果在 `measured_order_string.json`（由
+    `scripts/measure_order_string.py` 生成）。
+
+    取值优先级：
+    1. `MEASURED_ORDER[中文名]` —— 实测得到的两级键（`<头主键> ASC, <行级键> ASC`）；
+    2. 「主外键」段的 `PK` 列名 —— 未实测，退化成头主键一级（**取明细时可能翻页错位**）；
+    3. 空串 —— 没有可用排序列。
+
+    注意 `FID ASC` 只对「一单一行」的查询是安全的。取明细一律用第 1 档的值。
     """
     if rec["name"] in MEASURED_ORDER:
         return MEASURED_ORDER[rec["name"]]
     pk = rec.get("pk", "")
     return f"{pk} ASC" if pk else ""
+
+
+def sort_mark(rec: dict) -> str:
+    """排序键的等级标记。比键本身更重要 —— 一眼看出该不该信这一格。
+
+    | 标记 | 含义 |
+    |---|---|
+    | `⇅` | 实测的两级键（头 + 行级），取明细用它就对了 |
+    | `⇵` | 只有头主键，且**该对象没有第二个实体** —— 天然一实体一行，安全 |
+    | `❗` | 只有头主键，但**该对象有条目实体** —— 取明细时会翻页错位，需现场补测 |
+    | 空 | 没有可用的排序列 |
+
+    `❗` 是诚实的缺口：这些对象有单据体（明细行），但行级键没测出来（认证中断、或
+    确实没有可用列）。把它们标成 `⇵` 会误导 —— 读者会以为取明细安全。
+    """
+    order = order_string_of(rec)
+    if not order:
+        return ""
+    if "," in order:
+        return "⇅ "
+    has_entry = len(rec["entities"]) >= 2
+    return "❗ " if has_entry else "⇵ "
 
 
 def tier_of(rec: dict) -> str:
@@ -480,7 +513,20 @@ def render_field_file(rec: dict) -> str:
         meta.append("> 单据编号键 `FBillNo`")
     order = order_string_of(rec)
     if order:
-        meta.append(f"> **排序键 `{order}`** —— 翻页/导出时传给 `order_string`")
+        if "," in order:
+            meta.append(
+                f"> **排序键 `{order}`** —— 单据头 + 行级两级，"
+                f"取明细时传给 `order_string`"
+            )
+        elif len(rec["entities"]) >= 2:
+            # 有单据体却只有头主键：取明细时排序不唯一，必须提醒。
+            meta.append(
+                f"> ⚠️ **排序键 `{order}`（仅单据头）** —— 本对象有明细实体，"
+                f"取明细时排序不唯一、翻页可能重行/漏行。用前先补测行级键："
+                f"`{order}, FROWID ASC` → 不行换 `FENTRYID` → 再不行 `FDETAILID`"
+            )
+        else:
+            meta.append(f"> **排序键 `{order}`** —— 单实体对象，一实体一行，稳定")
     head = FIELD_INTRO.format(
         name=rec["name"],
         form_id=rec["form_id"],
@@ -570,7 +616,7 @@ def render_domain(stem: str, items: list[dict], total: int) -> str:
         out.append(
             f"| {r['name']} | {_id_mark(r)}`{r['form_id']}` | {r['kind']} | "
             f"{r['date'] or '—'} | {r['status'] or '—'} | "
-            f"{order_string_of(r) or '—'} | {r['nfields']} |"
+            f"{sort_mark(r)}{order_string_of(r) or '—'} | {r['nfields']} |"
         )
 
     if hot:
@@ -653,9 +699,20 @@ def render_index(recs: list[dict], domains: dict[str, list[dict]]) -> str:
     )
     out.append("")
     n_order = sum(1 for r in recs if order_string_of(r))
+    n_two = sum(1 for r in recs if "," in order_string_of(r))
+    n_risky = sum(
+        1
+        for r in recs
+        if order_string_of(r)
+        and "," not in order_string_of(r)
+        and len(r["entities"]) >= 2
+    )
     out.append(
-        f"排序键：{n_order} 个对象有主键（可直接填 `order_string`），"
-        f"{len(recs) - n_order} 个没有（视图或导出未声明主键，需实测）。"
+        f"排序键：{n_order} 个对象有（可直接填 `order_string`），"
+        f"{len(recs) - n_order} 个没有（视图或导出未声明主键）。"
+        f"其中 **{n_two} 个是「单据头 + 行级」两级键**（标 `⇅`，取明细用它们）；"
+        f"{n_risky} 个有明细实体但只测到头主键（标 `❗`，**取明细前须补测行级键**）；"
+        f"其余单实体对象只给头主键（标 `⇵`）即安全。"
     )
     out.append("")
     out.append("| 对象 | `form_id` 候选 | 实体表 | 类型 | 日期 | 状态 | 排序键 | 字段数 | 业务域 |")
@@ -664,7 +721,7 @@ def render_index(recs: list[dict], domains: dict[str, list[dict]]) -> str:
         out.append(
             f"| {r['name']} | {_id_mark(r)}`{r['form_id']}` | `{r['table']}` | {r['kind']} | "
             f"{r['date'] or '—'} | {r['status'] or '—'} | "
-            f"{order_string_of(r) or '—'} | {r['nfields']} | "
+            f"{sort_mark(r)}{order_string_of(r) or '—'} | {r['nfields']} | "
             f"[{r['domain']}]({r['domain']}.md) |"
         )
     return "\n".join(out) + "\n"
@@ -832,14 +889,34 @@ FVersion FLocaleId FSysPreset FIsSysPreset
 
 ```bash
 # 1. ERP 里做「元数据导出」，把 HTML 放回 resources/
-# 2. 探名（需要 MCP server 在跑）—— 刷新 verified_form_ids.json
+# 2. 探名 + 可查性（需要 MCP server 在跑）→ verified_form_ids / verified_queryable
 python3 scripts/probe_form_ids.py
-# 3. 生成
+# 3. 实测排序键（需要 MCP server 在跑）→ measured_order_string
+python3 scripts/measure_order_string.py
+# 4. 生成
 python3 scripts/build_object_dictionary.py resources/*.html
 ```
 
 导出是 UTF-16LE，脚本自动识别。业务域归属在脚本的 `DOMAIN` 字典里 —— 新增 ERP 模块
 时在那里加一行，否则会落到 `platform.md`。
+
+### 排序键为什么必须实测
+
+`order_string` 的第二个键（行级键）**没有统一列名**，取决于这张单实际 join 了哪些
+实体：`FENTRYID` 一旦 join 到第二张明细表就报 `列名 'FENTRYID' 不明确`，`FROWID`
+能扛 join 但基础资料上没有，`FDETAILID` 只在个别单据上存在。所以 `measure_order_string.py`
+逐个对象试 `FROWID` → `FENTRYID` → `FDETAILID`，第一个不报错的记下来。
+
+`order_pending.json` 列出**还没测出行级键**的对象（有明细实体、但只拿到头主键）。
+补测：
+
+```bash
+python3 scripts/measure_order_string.py --only kingdee-k3cloud/references/objects/order_pending.json
+python3 scripts/build_object_dictionary.py resources/*.html
+```
+
+测不到行级键的对象在 `index.md` 里标 `❗`，字段文件顶部也会警告 —— 标 `⇵` 会误导
+读者以为取明细安全。
 """
 
 

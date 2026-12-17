@@ -5,6 +5,72 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.26.0] - 2026-12-17
+
+### Changed — 排序键改为「单据头 + 行级」两级（此前只有一级，取明细会翻页错位）
+
+原来每个对象只推荐一个主键（`FID ASC`）。取明细时一个 `FID` 会返回**多行**，
+头主键在行间重复 → `ORDER BY` 不唯一 → `StartRow` 的 `OFFSET` 翻页会**重行/漏行，
+而行数还对得上**，去重也发现不了。这条一直是本技能最贵的静默失败。
+
+新增 `scripts/measure_order_string.py`，逐对象实测出两级键，写入
+`objects/measured_order_string.json`。
+
+### Measured — 行级键没有统一列名，取决于 join 了哪些实体
+
+这是本轮最难的部分。同一个二级键在不同查询下结果完全不同：
+
+| `field_keys` 组合 | `FID ASC` | `+ FENTRYID` | `+ FDETAILID` | `+ FROWID` |
+|---|---|---|---|---|
+| 只有表头字段 | 可用 | 无效 | 无效 | 无效 |
+| 表头 + 单据体 | 可用 | 可用 | 无效 | 可用 |
+| 表头 + 单据体 + 单据体_F | 可用 | **不明确** | 无效 | **可用** |
+| 表头 + 税务明细实体 | 可用 | **不明确** | 可用 | **可用** |
+
+- `FENTRYID`：**每张明细表都有这一列**，一旦 join 到第二张就报 `列名 'FENTRYID'
+  不明确`。而「物料编号 + 单价」这种最常见的组合正好会 join 到 `_F` 子表 —— 所以
+  `FENTRYID` 单独用是不可靠的。
+- `FROWID`：每行唯一 GUID（`bb6bdb14-...-1cfd4f290947`，递增），**能扛多表 join**，
+  是首选；但基础资料 / 凭证上没有这一列。
+- `FDETAILID`：只在个别单据的税务 / 序列号明细上存在。
+- 这三个键**只能出现在 `order_string`**，写进 `field_keys` 会报「属性没有找到映射」。
+- 多键用**逗号**分隔；`+` 会报 `parameter contains illegal characters`。
+
+### Added — 排序键等级标记
+
+`objects/index.md` 与 `<域>.md` 的「排序键」列现在带等级标记：
+
+| 标记 | 含义 |
+|---|---|
+| `⇅` | 实测两级键（225 个），取明细用它 |
+| `⇵` | 仅头主键，且该对象**只有一个实体** —— 天然一实体一行，安全 |
+| `❗` | 仅头主键，但该对象**有明细实体** —— 取明细会错位，需补测（717 个） |
+
+字段文件顶部同步：两级键写「取明细时传给 `order_string`」；`❗` 写明确的补测指令
+（`FROWID` → `FENTRYID` → `FDETAILID`）；单实体写「一实体一行，稳定」。
+
+`❗` 是刻意保留的诚实缺口 —— 标成 `⇵` 会让读者以为取明细安全。
+
+### Measured — 225 个对象拿到两级键
+
+核心单据全部覆盖：销售订单 / 采购订单 / 销售出库单 / 采购入库单 / 应收单 /
+生产订单 → `FID ASC, FROWID ASC`；凭证 → `FVOUCHERID ASC, FENTRYID ASC`。
+
+### Known gap — 385 个对象待补测（认证中断）
+
+`objects/order_pending.json` 列出清单。测量跑到一半 MCP 的 bearer token 过期
+（HTTP 401），批量任务中断，**不是这些对象没有行级键**。
+
+`measure_order_string.py` 已加固：失败的对象**保留上一次的值**（不拿假失败覆盖真数据），
+且覆盖率低于 50% 时拒绝写文件并报错退出。支持
+`--only order_pending.json` 定向补测。
+
+### Fixed — `order_string` 文档从「一格主键」改为两级
+
+改了三处会误导的地方：`shared/large-query-strategy.md` §3.4（含实测矩阵与标记图例）、
+`shared/object-model.md` §六之二（补「头主键不够用」的那一用途）、
+`SKILL.md` 规则 5 第 6 条与 Verification 清单。
+
 ## [1.25.0] - 2026-12-17
 
 ### Added — 实测可用性：`⚠️` 标记出 685 个查不到的对象
@@ -1141,6 +1207,7 @@ no narrating tool calls the user can see ← 压制"调用前说明"
 - `references/periodic-report-workflow.md`, `customization-guide.md`
 - GitHub Actions release workflow: packages `.skill` file on tag push
 
+[1.26.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.25.0...v1.26.0
 [1.25.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.24.0...v1.25.0
 [1.24.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.23.0...v1.24.0
 [1.23.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.22.0...v1.23.0

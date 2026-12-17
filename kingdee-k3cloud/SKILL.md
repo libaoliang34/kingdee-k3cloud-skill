@@ -335,19 +335,32 @@ workflow recipes that the tool schema alone does not.
    行数可能相同、口径却不同（分类值、组织范围、是否排除换货都可能变过）。
    报 `File exists` 的名字若不是本会话写的（同日 `_dMMDD` 后缀被其他会话占用也一样），
    正确处置是加轮次字母重导，而不是拿旧文件当本轮产物。
-6. 🔴 **翻页/导出必须传 `order_string`，填「该单据主键 + 空格 + `ASC`」。** 不传时服务端
-   不保证跨请求顺序，翻页会重行/漏行，而行数还对得上。**4 个工具收**：
+6. 🔴 **翻页/导出必须传 `order_string`；要明细就传「头主键 + 行级键」两级。**
+   不传时服务端不保证跨请求顺序，翻页会重行/漏行，而行数还对得上。**4 个工具收**：
    `query_bill_all` / `query_bill_to_file` / `query_bill_range` / `query_bill_json`；
    `count_bill` 不收。
 
-   | 单据 | `order_string` |
-   |---|---|
-   | 绝大多数单据（应收/应付/收付款/生产订单…） | `FID ASC` |
-   | 物料 / 客户 / 供应商 / 组织 / 部门 | `FMATERIALID ASC` / `FCUSTID ASC` / `FSUPPLIERID ASC` / `FORGID ASC` / `FDEPTID ASC` |
-   | 时间序报表 | `"<日期键> ASC, <主键> ASC"` —— 日期键照抄该单据拼法 |
+   **一级不够。** 取明细时一个 `FID` 返回多行，头主键在行间重复 → `ORDER BY` 不唯一
+   → `OFFSET` 翻页重行/漏行。判据：**返回的会不会有重复的业务主键**。
 
-   逐对象的主键见 `references/objects/index.md` 的「排序键」列；完整规则与实测证据见
-   `references/shared/large-query-strategy.md` §3.4。
+   | 场景 | `order_string` |
+   |---|---|
+   | 一单一行（数张数、列单号） | 头主键即可，如 `FID ASC` |
+   | **要明细行**（物料/数量/金额/税额） | **两级**，如 `FID ASC, FROWID ASC` |
+   | 时间序报表 | `"<日期键> ASC, <头主键> ASC"`，要明细再加行级键 |
+
+   `references/objects/index.md` 的「排序键」列直接标了等级：`⇅` = 两级（取明细用它）、
+   `⇵` = 仅头主键（取明细会错位）、空 = 无。**照抄那一格，不要自己拼。**
+   完整规则与实测证据见 `references/shared/large-query-strategy.md` §3.4。
+
+   | 键 | 用在哪 | 注意 |
+   |---|---|---|
+   | `FROWID` | `order_string` | 每行唯一 GUID，**能扛多表 join**，首选；基础资料/凭证上没有 |
+   | `FENTRYID` | `order_string` | 只 join 一张明细表时可用；**join 到第二张就报「列名不明确」** |
+   | `FDETAILID` | `order_string` | 只在个别单据的税务/序列号明细上存在 |
+
+   ⚠️ 这些行级键**不能**出现在 `field_keys` 里（`FEntryID` 会报「属性没有找到映射」）。
+   只知道「有这一列」不够，得实测才知道这张单哪个能用。
 
    ⚠️ **写错排序键返回的是 `{"Result": ...列名 'X' 无效...}`，外层没有 `rows`。**
    只看 `rows` 会把它当成"0 行"。**`row_count: 0` 先核排序键**，别先怀疑没数据。
@@ -453,7 +466,8 @@ tool call; the MCP tools write csv/ndjson only, never `.xlsx`.
 2. **第 1.1 步必开字段清单** `references/objects/fields/<form_id>.md`，按实体分节看
    明细字段在哪。字典只说「有什么」，**说不出哪些会 500** —— 禁用字段查
    `references/shared/field-reference.md` §十一/§十二。
-3. **第 4 步必须传 `order_string`**（规则 5 第 6 条）。漏传时翻页重行/漏行且不报错；
+3. **第 4 步必须传 `order_string`**（规则 5 第 6 条）。**要明细行就传两级**
+   （`⇅`，如 `FID ASC, FROWID ASC`）；漏传或只传头主键时翻页重行/漏行且不报错；
    写错的排序键返回 `列名无效` 且外层没有 `rows`，会被误当成「确实没数据」。
 
 遇到具体场景（日报、周报、销售分析、库存、采购、对账、导出、凭证…）时，
@@ -555,7 +569,8 @@ Before reporting success:
   商品名称，回答里已声明"不是分类口径"。
 - **完整性判据选对了**：按 `references/shared/mcp-result-contract.md` §三，过滤串含表体字段时用
   `row_count` 对 `count_bill`；纯表头过滤时用去重 `FBillNo` 数对 `count_bill` 之和。
-- **翻页/导出都传了 `order_string`**：填的是该单据自己的主键 + 空格 + `ASC`（不是一律 `FID`）。
+- **翻页/导出都传了 `order_string`**：取明细时是**两级**（头主键 + 行级键，如
+  `FID ASC, FROWID ASC`），不是只写 `FID ASC`；也不是一律 `FID`。
   物料/客户/供应商/组织/部门的主键各不相同，写错会返回 `Result` 错误并被误读成 0 行。
   验证方法：同一条件连查两页，行键集合不相交。
 - **汇总类查询用 `query_bill_range`**，且每片行数未超过 `page_size`（月量大时降到
