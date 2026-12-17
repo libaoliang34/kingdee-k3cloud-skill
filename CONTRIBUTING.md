@@ -26,7 +26,11 @@ two files contradict each other, so pick by *what kind of question the file answ
 | 口径 Rules | `references/rules/` | 算哪个数、算不算、怎么分类 | default status, net-sales formula, org name mapping |
 | 通用 Shared | `references/shared/` | 怎么查、怎么判、键叫什么 | filter syntax, result contract, field traps, metadata model |
 | 流程 Workflows | `references/workflows/` | 这个任务怎么做 | daily report, inventory, reconciliation |
-| 对象 Objects | `references/objects/` | 本账套有哪些对象、`form_id` 叫什么 | **generated — never hand-edit** |
+| 对象 Objects | `references/objects/` | 本账套有哪些对象、`form_id` 叫什么、这张单有哪些字段（含明细） | **generated — never hand-edit** |
+
+`references/objects/` 内部还有一层：`index.md`（中文名 → `form_id`）→ `<域>.md`
+（实体结构）→ `fields/<form_id>.md`（该对象全部字段，按实体分节）。要改字段内容时
+改的是**元数据导出与生成脚本**，不是这些 .md。
 
 Rules of thumb:
 

@@ -145,9 +145,21 @@
 | 想知道 | 看哪里 |
 |---|---|
 | 元数据为什么长这样、键名怎么拼、层次怎么判 | **本文件** |
-| 本账套具体有哪些对象、每个对象的日期/状态键 | `references/objects/<域>.md` |
+| 全账套有哪些对象、中文名 → `form_id` 候选 | `references/objects/index.md` |
+| 本域对象的结构（各由哪些实体表组成） | `references/objects/<域>.md` |
+| **某一张单的全部字段（含单据体/子单据体）** | `references/objects/fields/<form_id>.md` |
 | 某个键会不会 500、有什么隐蔽失败 | `references/shared/field-reference.md` |
 | 本账套已验证的表单 ID、自定义字段前缀、基线数字 | `references/shared/account-facts.md` |
 
+对象字典的字段文件就是本文件 §一「三层结构」的落地：一个 `fields/<form_id>.md` 里，
+每个 `## N. <实体名>` 就是一个实体（单据头 / 单据体 / 子单据体），实体下的表格就是
+该实体的字段。**判断一个键在单据头还是单据体，看它落在哪一节即可** —— 这比记住
+`_H` / `_D` 后缀规律可靠。
+
 `references/objects/` 由 `scripts/build_object_dictionary.py` 从 ERP 元数据导出生成，
 属账套私有内容（不进版本库、不进 `.skill` 分发包）。本文件是**跨账套通用**的模型说明。
+
+**已知的导出覆盖边界**：本账套的元数据导出只含生产制造、财务会计、税务管理、成本管理、
+资产管理、员工服务、客户关系管理、系统管理、基础管理、BOS 十个模块，**不含销售 /
+采购 / 库存**。所以销售订单、采购订单、销售出库单、采购入库单、发货通知单在对象字典里
+只有引用视图，字段以 `references/shared/field-reference.md` 的实测表为准。

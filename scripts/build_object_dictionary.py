@@ -1,42 +1,37 @@
 #!/usr/bin/env python3
-"""Build the object dictionary under `kingdee-k3cloud/references/objects/`.
+"""Build the account object dictionary: form_id → entity → field.
 
 Inputs are the HTML files produced by the ERP's 元数据导出 action (UTF-16LE): one
 `<h4><a name='1.2.3'>` heading per form, one `<h4>` per entity, `<h5>字段</h5>` plus a
 `<table>` per field list, `<h5>概述</h5>` carrying 表名称 / ORM实体名.
 
-Why generate anything when `query_metadata(form_id)` is authoritative for a single
-form — because it needs a `form_id` you already have.  The questions this account
-keeps asking instead are cross-cutting:
+Why precompute this at all when `query_metadata(form_id)` is authoritative for a single
+form — because it needs a `form_id` you already have.  The questions this file set
+answers instead are the cross-cutting ones:
 
-* 这个业务域到底有哪些对象？（委外申请单、其他应收单…）
-* 这张中文名的单据对应哪张物理表 / 哪个 ORM 名？（≈ the form id, in most cases）
-* 日期键是 `FDate` 还是 `FDATE`？
+* 用户说「查一下其他应收单」→ 哪个 `form_id`？哪张物理表？
+* 这张单据有哪些字段？**明细字段叫什么？**（单据体往往才是要过滤的那一层）
+* 日期键拼 `FDate` 还是 `FDATE`？状态键拼 `FDocumentStatus` 还是 `FDOCUMENTSTATUS`？
 
-That last one is not cosmetic. In the 2026-12 export, 524 objects use
-`FDocumentStatus` and 20 use `FDOCUMENTSTATUS`; 120 use `FDate` and 34 use `FDATE`.
-应收单 / 应付单 / 收款单 / 付款单 / 增值税发票 are on the all-caps side.  Guessing
-wrong is a 500 — and a 0-row result from a wrong guess looks exactly like "no data".
+The last one is not cosmetic.  In the 2026-12 export 524 objects use
+`FDocumentStatus` while 34 use `FDOCUMENTSTATUS`; 149 use `FDate` while 32 use `FDATE`
+— and the two axes are independent, so `FDATE` + `FDocumentStatus` (应收单) exists.
+Guessing wrong is a 500; guessing wrong with `like` is a silent 0 rows.
 
-Output layout.  Two levels, because `skill_view` loads a whole file into context:
+Output layout — three levels of detail, because `skill_view` loads a whole file and the
+full field list of 558 forms does not fit in one:
 
-    objects/README.md         how to use / regenerate; what this is NOT
-    objects/forms.md          every form → table → ORM → date/status key (one index)
-    objects/<domain>.md       per-domain: only the *hot* forms' business fields
+    objects/README.md             how to use / what this is NOT / coverage
+    objects/index.md              every form → form_id / table / kind / date / status
+    objects/<domain>.md           per-domain summary + one-line field lists  (14 files)
+    objects/fields/<form_id>.md   every field of one form, grouped by entity
 
-Design rules applied here (keep them if you edit):
-
-* one index, no duplication — table/date/status for **every** object lives only in
-  `forms.md`; domain files add the field keys that index does not carry.
-* `V_*` views are never preferred over the `T_*` base table of the same name; the
-  export contains both (e.g. 销售订单 appears as a 7-field view inside 出纳管理).
-* boilerplate (creator/approver/cancel/print…) is dropped, mentioned once in README.
-* fields are ranked, not truncated arbitrarily: title keywords first, then a cap.
+The `fields/` split is what makes 「明细信息」 answerable: each entity (单据头 / 单据体 /
+子单据体 / 多行文本表) gets its own table with 标识 / 标题 / 类型, plus a 常用 column
+marking the keys a query usually wants.
 
 Usage:
     python3 scripts/build_object_dictionary.py resources/*.html
-
-If two ERP modules collide on a name, the `T_*` table with more fields wins.
 """
 
 from __future__ import annotations
@@ -124,7 +119,17 @@ def _parse_entity(name: str, body: str) -> dict:
         elif head == "字段":
             for row in rows[1:]:
                 if len(row) >= 5 and not row[0].startswith("标题"):
-                    ent["fields"].append({"title": row[0], "key": row[1], "type": row[4]})
+                    ent["fields"].append(
+                        {
+                            "title": row[0],
+                            "key": row[1],
+                            "type": row[4],
+                            # index 7 is 允许空值 (是/否); index 9 carries the default
+                            # value with 枚举 notes for status-like fields.
+                            "nullable": len(row) > 8 and row[8] == "是",
+                            "default": row[9] if len(row) > 9 else "",
+                        }
+                    )
     return ent
 
 
@@ -133,14 +138,17 @@ def _parse_entity(name: str, body: str) -> dict:
 # `_L` 多语言、`_LK` 关联关系、`_O` 选项扩展、`_P` 引用片段 —— 都不是查询入口。
 INTERNAL_SUFFIX = re.compile(r"_(L|LK|O|P)$")
 
-# 每张单都有的系统记账字段。逐个列出只会淹没真正有用的键，所以在 README 里说明一次。
+# 每张单都有的系统记账字段。列出来只会淹没真正有用的键，所以在 README 里说明一次。
+# 注意 `Id` 后缀：`FCreator` 与 `FCreatorId` 都要命中，`FModifierId` / `FAPPROVERID`
+# 大小写也不统一，所以统一用 `(?i)` 不区分大小写匹配整名。
 BOILERPLATE = re.compile(
-    r"^(F(Creator|CreateDate|Modifier|ModifyDate|Approver|ApproveDate|APPROVER|"
-    r"APPROVEDATE|Auditor|AuditDate|Cancell?er|CancelDate|CancelStatus|Forbider|"
-    r"ForbidDate|ForbidStatus|DocumentStatus|DOCUMENTSTATUS)|FBIZTYPE|"
-    r"FOBJECTTYPEID|FMasterId|FISDRAFT|FISDELETE|FISVALID|FCONTROLUNITID|"
-    r"FPRESET\w*|FPrintCount|FRowId|FRowKey|FVersion|FLocaleId|FSysPreset|"
-    r"FIsSysPreset)$"
+    r"^(?i:F(BillTypeID|BIZTYPE|OBJECTTYPEID|MasterId|ISDRAFT|ISDELETE|ISVALID|"
+    r"CONTROLUNITID|PRESET\w*|PrintCount|RowId|RowKey|Version|LocaleId|SysPreset|"
+    r"IsSysPreset|DocumentStatus|DOCUMENTSTATUS|"
+    r"Creator(Id)?|CreateDate|Modifier(Id)?|ModifyDate|"
+    r"Approver(Id)?|ApproveDate|APPROVER(Id)?|APPROVEDATE|"
+    r"Auditor(Id)?|AuditDate|Cancell?er(Id)?|CancelDate|CancelStatus|"
+    r"Forbider(Id)?|ForbidDate|ForbidStatus))$"
 )
 
 # (module, group) -> 输出文件名。未列出的一律进 platform。
@@ -198,33 +206,35 @@ TITLES = {
     "platform": "平台 · 系统 · BOS",
 }
 
-# 标题命中即视为配置/日志类；这类对象日常不查，不进字段清单。
+# 标题命中即视为配置/日志类。这类对象不给字段文件。
+#
+# ⚠️ 这里刻意**不含**「通知」与「单据」二字：`生产发料通知单`、`发货通知单`、
+# `退货通知单` 是真实业务单据，早前版本把它们误判成配置类，导致字段清单缺失。
 COLD_TITLE = re.compile(
     r"(日志|记录表|模板|视图|方案|设置|配置|映射|关系表|关系|后台|镜像|运算|队列|"
     r"注册|参数|条件|规则|模型|统计表|分析表|快捷|控件|工具栏|过滤|排序|"
-    r"授权|权限|用户|角色|岗位|任务|消息|通知|转换规则|字段|"
+    r"授权|权限|用户|角色|岗位|任务|消息|转换规则|字段|"
     r"预留|快照|缓存|临时|备份|历史|归档|校验|检查|巡检|向导|元素|节点|菜单|"
     r"首页|布局|主页|皮肤|主题|图标|多语言|翻译|字典|枚举|列表|选择|帮助|说明)"
 )
 
-# 会被真正查询/展示的业务字段标题。没命中的只报个数，不逐条列出。
+# 会被真正查询/展示的业务字段标题。命中者标「常用」，其余仍全部列出、只是不标记。
 HOT_TITLE = re.compile(
     r"(编号|日期|状态|名称|编码|简称|规格|型号|类别|分类|分组|类型|方式|"
     r"组织|部门|客户|供应商|往来|物料|商品|仓库|库位|批号|批次|单位|币别|本位币|"
     r"数量|单价|金额|税额|税率|价税|应收|应付|实收|实付|收款|付款|核销|余额|成本|"
-    r"负责人|业务员|销售员|采购员|备注|预计|交期|交货|开工|完工|"
+    r"负责人|业务员|销售员|采购员|审核人|备注|预计|交期|交货|开工|完工|"
     r"来源|销售|采购|生产|申请|领用|入库|出库|退货|折扣|费用|项目|科目|账户)"
 )
 
-# 这几个基础资料即使没有 FBillNo 也要给详细字段：跨模块到处都引用它们。
+# 这几个基础资料即使没有 FBillNo 也要给完整字段：跨模块到处都引用它们。
 HOT_MASTERDATA = {"物料", "客户", "供应商", "组织机构", "部门", "员工"}
 
 DATE_KEYS = ("FDATE", "FBIZDATE", "FDOCUMENTDATE")
 STATUS_KEYS = ("FDOCUMENTSTATUS", "FSTATUS", "FCLOSESTATUS")
 
-# 每个常查对象在域文件里最多列多少个业务字段。超过就只报剩余个数 —— 猜不到
-# 的字段名，`query_metadata` 一次就够，不需要在这里穷举。
-MAX_HOT_FIELDS = 30
+# 单表单字段文件里，超过这个宽度就把「标题」列截断 —— 有少数自定义字段标题很长。
+MAX_TITLE = 42
 
 
 def kind_of(keys: set[str]) -> str:
@@ -279,6 +289,7 @@ def shape(form: dict) -> dict | None:
 
 
 def tier_of(rec: dict) -> str:
+    """hot = 给完整字段文件；cold = 只留索引一行；warm = 索引 + 一行字段概览。"""
     if rec["name"] in HOT_MASTERDATA:
         return "hot"
     if rec["kind"] == "单据" and not COLD_TITLE.search(rec["name"]):
@@ -298,97 +309,194 @@ def better(new: dict, cur: dict) -> bool:
 
 # --- rendering ---------------------------------------------------------------
 
-def rank_fields(ent: dict) -> tuple[list[dict], int]:
-    fields = [f for f in ent["fields"] if not BOILERPLATE.match(f["key"])]
-    biz = [f for f in fields if HOT_TITLE.search(f["title"])]
-    return biz[:MAX_HOT_FIELDS], len(fields) - len(biz[:MAX_HOT_FIELDS])
+FIELD_INTRO = """# 字段清单 · {name}
+
+> `{form_id}` · 类型 {kind} · {nfields} 个字段 / {nents} 个实体。
+> 来自本账套元数据导出，**不是**权威字段清单 —— 键是否存在、哪些必填、枚举值是什么，
+> 一律以 `query_metadata("{form_id}")` 为准。{meta}
+"""
 
 
-def render_hot(rec: dict, out: list[str]) -> None:
-    out.append(f"### {rec['name']}")
-    out.append("")
-    meta = [f"`{rec['form_id']}`"]
+def render_field_file(rec: dict) -> str:
+    meta = []
     if rec["date"]:
-        meta.append(f"日期 `{rec['date']}`")
+        meta.append(f"> 日期键 `{rec['date']}`")
     if rec["status"]:
-        meta.append(f"状态 `{rec['status']}`")
+        meta.append(f"> 状态键 `{rec['status']}`")
     if rec["kind"] == "单据":
-        meta.append("编号 `FBillNo`")
-    out.append(" · ".join(meta))
-    out.append("")
-    for ent in rec["entities"][:2]:  # 头 + 第一个单据体足够定位，其余按需查元数据
-        picked, rest = rank_fields(ent)
-        if not picked:
-            continue
-        out.append(f"**{ent['name']}** `{ent['table']}`")
+        meta.append("> 单据编号键 `FBillNo`")
+    head = FIELD_INTRO.format(
+        name=rec["name"],
+        form_id=rec["form_id"],
+        kind=rec["kind"],
+        nfields=rec["nfields"],
+        nents=len(rec["entities"]),
+        # 没有日期/状态键时 meta 为空：不能留下一条只有换行的空行（MD012）。
+        meta=("".join("\n" + m for m in meta)) if meta else "",
+    )
+    out = [head]
+    for idx, ent in enumerate(rec["entities"], 1):
+        usable = [f for f in ent["fields"] if not BOILERPLATE.match(f["key"])]
+        skipped = len(ent["fields"]) - len(usable)
+        out.append(f"## {idx}. {ent['name']}")
         out.append("")
-        out.append("| 标识 | 标题 |")
-        out.append("|---|---|")
-        for f in picked:
-            out.append(f"| `{f['key']}` | {f['title']} |")
-        if rest:
+        out.append(f"实体表 `{ent['table']}` · {len(usable)} 个可用字段"
+                   + (f"（另有 {skipped} 个系统记账字段未列出）" if skipped else ""))
+        out.append("")
+        if not usable:
+            out.append("（本实体只有系统记账字段，见 `objects/README.md`。）")
             out.append("")
-            out.append(f"…其余 {rest} 个字段（技术/自定义/配置类）用 `query_metadata` 取。")
+            continue
+        out.append("| 标识 | 标题 | 类型 | 常用 |")
+        out.append("|---|---|---|---|")
+        for f in usable:
+            title = f["title"]
+            if len(title) > MAX_TITLE:
+                title = title[: MAX_TITLE - 1] + "…"
+            mark = "●" if HOT_TITLE.search(f["title"]) else ""
+            typ = f["type"] or "—"
+            out.append(f"| `{f['key']}` | {title} | {typ} | {mark} |")
         out.append("")
-
-
-DOMAIN_PREAMBLE = """# 对象字典 · {title}
-
-> **本文件是什么**：本域对象的 `form_id` 候选、日期/状态键、常用字段标识。
-> 生成自 ERP 元数据导出，**不要手工编辑**；重新生成见 `objects/README.md`。
->
-> **本文件不是权威字段清单。** 键是否存在、枚举值是什么，一律以
-> `query_metadata(form_id)` 为准；哪些键会 500、哪些会静默返错数，见
-> `../shared/field-reference.md`；该用哪个字段统计，见 `../rules/`。
->
-> **`form_id` 候选 ≠ `form_id`。** 候选是表名去掉 `T_`/`V_` 前缀，而 `form_id` 由
-> BOS 元数据决定、大小写敏感。先按候选 `query_metadata`，报「业务对象不存在」时
-> 再调大小写。
->
-> **日期/状态列的拼法在本账套不统一**（`FDate` 与 `FDATE` 并存、按模块分片）。
-> 照抄本表的拼法，不要按习惯补全；写错就是 500，而写错的 0 行结果与「确实没数据」
-> 长得一模一样。
-"""
-
-DOMAIN_TAIL = """
-## 本域其余对象
-
-不在常查清单（配置 / 日志 / 明细视图 / 联查视图），字段按需 `query_metadata`：
-
-{names}
-"""
-
-
-def render_domain(stem: str, items: list[dict]) -> str:
-    hot = [r for r in items if r["tier"] == "hot"]
-    rest = [r for r in items if r["tier"] != "hot"]
-    out = [DOMAIN_PREAMBLE.format(title=TITLES.get(stem, stem)).rstrip(), ""]
-    out.append(f"本域 {len(items)} 个对象：常查 {len(hot)} · 其余 {len(rest)}。")
-    out += ["", "## 对象一览", "",
-            "| 对象 | `form_id` 候选 | 类型 | 日期 | 状态 |",
-            "|---|---|---|---|---|"]
-    for r in items:
-        out.append(
-            f"| {r['name']} | `{r['form_id']}` | {r['kind']} | "
-            f"{r['date'] or '—'} | {r['status'] or '—'} |"
-        )
-    if hot:
-        out += ["", "## 常查对象字段速查", ""]
-        for rec in hot:
-            render_hot(rec, out)
-    else:
-        out += ["", "（本域没有常查对象。）", ""]
-    if rest:
-        names = "、".join(r["name"] for r in rest)
-        out.append(DOMAIN_TAIL.format(names=names).strip())
+        out.append("`常用` 列标记的是查询/展示里最常出现的键（编号、日期、状态、往来单位、"
+                   "物料、数量、金额、税额等）；**没标记的不代表不能用**，只是出现频率低。")
         out.append("")
     return "\n".join(out).rstrip() + "\n"
 
 
+def entity_line(ent: dict) -> str:
+    usable = [f for f in ent["fields"] if not BOILERPLATE.match(f["key"])]
+    if not usable:
+        return f"- `{ent['table']}` — {ent['name']}（仅系统字段）"
+    shown = [f for f in usable if HOT_TITLE.search(f["title"])][:8]
+    pick = "、".join(f"`{f['key']}`" for f in shown) if shown else "（无语义字段）"
+    return f"- **{ent['name']}** `{ent['table']}` — {len(usable)} 个字段；常用：{pick}"
+
+
+def render_domain(stem: str, items: list[dict], total: int) -> str:
+    hot = [r for r in items if r["tier"] == "hot"]
+    warm = [r for r in items if r["tier"] == "warm"]
+    cold = [r for r in items if r["tier"] == "cold"]
+    out = [
+        f"# 对象字典 · {TITLES.get(stem, stem)}",
+        "",
+        "> **本文件是什么**：本域每个对象的 `form_id` 候选、日期/状态键，以及**字段概览**；",
+        "> 常查对象给出实体结构与**完整字段清单的链接**。生成自 ERP 元数据导出，"
+        "**不要手工编辑**。",
+        ">",
+        "> **字段细节不在这里。** 一个对象的全部字段（含单据体/子单据体）在",
+        "> `objects/fields/<form_id>.md`；全账套的对象总表在 `objects/index.md`。",
+        ">",
+        "> **不是权威字段清单** —— 键是否存在、哪些必填、枚举值是什么，一律以",
+        "> `query_metadata(form_id)` 为准。口径见 `../rules/`，字段陷阱见",
+        "> `../shared/field-reference.md`。",
+        ">",
+        "> **`form_id` 候选 ≠ `form_id`。** 候选是表名去掉 `T_`/`V_` 前缀，而 `form_id`",
+        "> 由 BOS 元数据决定、大小写敏感。报「业务对象不存在」时换一次大小写。",
+        ">",
+        "> **日期/状态键的拼法不统一**（`FDate` 与 `FDATE` 并存、两条独立的轴）。",
+        "> 照抄本表的拼法；写错就是 500，而写错的 0 行结果与「确实没数据」长得一样。",
+        "",
+        f"本域 {len(items)} 个对象：完整字段 {len(hot)} · 概览 {len(warm)} · 仅索引 {len(cold)}。",
+        "",
+        "## 对象一览",
+        "",
+        "| 对象 | `form_id` 候选 | 类型 | 日期 | 状态 | 字段数 |",
+        "|---|---|---|---|---|---|",
+    ]
+    for r in items:
+        out.append(
+            f"| {r['name']} | `{r['form_id']}` | {r['kind']} | "
+            f"{r['date'] or '—'} | {r['status'] or '—'} | {r['nfields']} |"
+        )
+
+    if hot:
+        out += ["", "## 常查对象（完整字段清单）", ""]
+        for rec in hot:
+            out.append(f"### {rec['name']}")
+            out.append("")
+            meta = [f"`{rec['form_id']}`"]
+            if rec["date"]:
+                meta.append(f"日期 `{rec['date']}`")
+            if rec["status"]:
+                meta.append(f"状态 `{rec['status']}`")
+            if rec["kind"] == "单据":
+                meta.append("编号 `FBillNo`")
+            meta.append(f"字段 `objects/fields/{rec['fname']}.md`")
+            out.append(" · ".join(meta))
+            out.append("")
+            for ent in rec["entities"]:
+                out.append(entity_line(ent))
+            out.append("")
+            out.append(f"完整字段见 `objects/fields/{rec['fname']}.md`。")
+            out.append("")
+
+    if warm:
+        out += ["## 概览对象", ""]
+        for rec in warm:
+            out.append(f"### {rec['name']}")
+            out.append("")
+            meta = [f"`{rec['form_id']}`", f"{rec['nfields']} 个字段"]
+            if rec["date"]:
+                meta.append(f"日期 `{rec['date']}`")
+            if rec["status"]:
+                meta.append(f"状态 `{rec['status']}`")
+            meta.append(f"字段 `objects/fields/{rec['fname']}.md`")
+            out.append(" · ".join(meta))
+            out.append("")
+            for ent in rec["entities"]:
+                out.append(entity_line(ent))
+            out.append("")
+
+    if cold:
+        out += ["## 仅索引（配置 / 日志 / 辅助）", "",
+                "字段按需 `query_metadata`。", "",
+                "、".join(r["name"] for r in cold), ""]
+    return "\n".join(out).rstrip() + "\n"
+
+
+INDEX_HEAD = """# 对象总表（`form_id` ↔ 中文名）
+
+> **只知道中文单据名、不知道 `form_id` 时从这里查。** 覆盖 {n} 个对象 / {d} 个业务域。
+> 逐对象的字段清单在 `fields/<form_id>.md`（仅常查对象有）。
+>
+> `form_id` 候选 = 表名去掉 `T_`/`V_` 前缀，**不是**结论：`form_id` 由 BOS 元数据
+> 决定、大小写敏感。本账套已知反例：`T_AR_RECEIVABLE` → `AR_receivable`（小写 r）。
+>
+> **`V_` = 视图。** 视图字段远少于真实表单，且日期/状态键的拼法可能与主表不同。
+> 首实体落在 `V_*` 上的对象，本账套的导出里**没有**它的主表结构 —— 要用真实字段
+> 得现场 `query_metadata`。
+"""
+
+
+def render_index(recs: list[dict], domains: dict[str, list[dict]]) -> str:
+    date_cap = sum(1 for r in recs if r["date"] == "FDATE")
+    date_low = sum(1 for r in recs if r["date"] == "FDate")
+    st_cap = sum(1 for r in recs if r["status"] == "FDOCUMENTSTATUS")
+    st_low = sum(1 for r in recs if r["status"] == "FDocumentStatus")
+    out = [INDEX_HEAD.format(n=len(recs), d=len(domains)).rstrip(), ""]
+    # 统计行必须放在表头**之前**：放进表格中间会让整张表在 Markdown 里断开。
+    out.append(
+        f"日期键：`FDate` {date_low} · `FDATE` {date_cap}；"
+        f"状态键：`FDocumentStatus` {st_low} · `FDOCUMENTSTATUS` {st_cap}。"
+        "两者是独立的轴，不能从一个推另一个。"
+    )
+    out.append("")
+    out.append("| 对象 | `form_id` 候选 | 实体表 | 类型 | 日期 | 状态 | 字段数 | 业务域 |")
+    out.append("|---|---|---|---|---|---|---|---|")
+    for r in sorted(recs, key=lambda r: (r["domain"], r["name"])):
+        out.append(
+            f"| {r['name']} | `{r['form_id']}` | `{r['table']}` | {r['kind']} | "
+            f"{r['date'] or '—'} | {r['status'] or '—'} | {r['nfields']} | "
+            f"[{r['domain']}]({r['domain']}.md) |"
+        )
+    return "\n".join(out) + "\n"
+
+
 README = """# 对象字典（本账套）
 
-> **本目录是什么。** 从 ERP「元数据导出」解析出来的对象索引：本域有哪些对象、
-> 各自的 `form_id` 候选、日期键、状态键、常用字段标识。
+> **本目录是什么。** 从 ERP「元数据导出」解析出来的**对象 → 实体 → 字段**三层索引：
+> 某个中文单据名对应哪个 `form_id`、由哪些实体表组成、每个实体有哪些字段、
+> 日期/状态键怎么拼。
 >
 > **本目录不是什么。** 不是权威字段清单，也不是口径来源。
 >
@@ -399,70 +507,70 @@ README = """# 对象字典（本账套）
 > | 该用哪个字段统计、扣不扣退货 | `../rules/sales-business-rules.md` |
 > | 参数怎么传、分片怎么分 | `../shared/large-query-strategy.md` |
 >
-> **为什么还要它。** `query_metadata` 要先有 `form_id` 才问得动。用户说「查一下
-> 其他应收单」时，从零开始的成本是「猜 form_id → 报业务对象不存在 → 再猜」。
-> 这张表把这一步变成一次查表。
+> **为什么还要它。** 用户说「查一下其他应收单的明细」时，从零开始要「猜 form_id →
+> 报业务对象不存在 → 再猜 → 查元数据 → 发现字段在单据体里」。本目录把前两步变成
+> 一次查表，把后两步变成一次 `skill_view`。
 >
-> 更要紧的是**日期/状态键的拼法在本账套不统一**，而且日期键与状态键是两条独立的
-> 轴 —— 不能从一个推另一个：
+> **私有内容。** 由 `scripts/build_object_dictionary.py` 从账套元数据导出生成，
+> 已在 `.gitignore` 与 `scripts/package_skill.sh` 排除：里面是本账套的真实表名与
+> 二开单据，不进版本库、也不进 `.skill` 分发包。
 
-| 组合 | 典型对象 |
-|---|---|
-| `FDATE` + `FDOCUMENTSTATUS` | 应付单、收款单、付款单、付款申请单、收付款退款单、增值税发票 |
-| `FDATE` + `FDocumentStatus` | **应收单**、其他应收单、其他应付单、月末发出商品单、现金存取/转账单 |
-| `FDate` + `FDOCUMENTSTATUS` | 内部应收清理单、坏账损失单、应收核销单、调汇单 |
-| `FDate` + `FDocumentStatus` | 销售、生产、费用、库存、总账凭证（多数） |
+## 三层怎么读
 
-> 最常见的错误是以为「应收类一律全大写」：应收单日期是 `FDATE`，但状态是
-> `FDocumentStatus`。写错就是 500；而写错导致的 0 行结果，看起来和「确实没数据」
-> 一模一样。
->
-> **私有内容。** 本目录由 `scripts/build_object_dictionary.py` 从账套元数据导出生成，
-> 已在 `.gitignore` 与 `scripts/package_skill.sh` 的排除清单里：里面是本账套的真实
-> 表名与自定义单据，不进版本库、也不进 `.skill` 分发包。
+```text
+objects/index.md              中文名 → form_id 候选 / 表 / 日期状态键   ← 第一站
+        │
+        ├── objects/<域>.md   本域对象 + 实体结构 + 常用字段一行概览
+        │
+        └── objects/fields/<form_id>.md   一个对象的全部字段，按实体分组
+```
 
-## 文件
+| 文件 | 内容 | 什么时候打开 |
+|---|---|---|
+| `index.md` | 全部对象的 中文名 ↔ `form_id` ↔ 表 ↔ 日期/状态键 | **不知道 `form_id` 时** |
+| `<domain>.md` | 本域对象；常查对象列出实体表与常用键；字段清单链接 | 知道大概在哪个模块 |
+| `fields/<form_id>.md` | 该对象**全部**字段（含单据体、子单据体），逐字段 标识/标题/类型 | **要写 `field_keys` 或 `filter_string` 时** |
 
-一个 ERP 二级模块一个文件，**各自独立**（不共享索引表，加载一个文件即可自足）：
-
-| 文件 | 覆盖 |
-|---|---|
-| `production-mgmt.md` | 生产管理：生产订单、领料、入库、汇报、退料、补料、齐套 |
-| `production-plan.md` | 计划管理：计划订单、MRP、预测、组织间需求 |
-| `finance-ar.md` | 应收款管理：应收单、其他应收单、坏账、核销、对账 |
-| `finance-ap.md` | 应付款管理 + 内部往来协同：应付单、暂估、付款申请 |
-| `cashier.md` | 出纳 / 资金 / 网银：收付款单、结算、票据、银企直连 |
-| `finance-gl.md` | 总账 / 报表 / 合并报表 / 会计平台 / 电子凭证池 |
-| `expense.md` | 费用管理 + 人人报销：报销单、申请单、借款单 |
-| `tax.md` | 税务管理 / 发票管理 / 纳税申报 |
-| `cost.md` | 存货核算 / 产品成本核算 / 标准成本分析 |
-| `asset.md` | 固定资产 / 租赁资产 / 人人资产 |
-| `crm.md` | 客户 / 商机 / 合同 / 服务 + 经营分析 |
-| `basedata.md` | 基础资料 / 组织管理：物料、客户、供应商、部门、组织 |
-| `platform.md` | 系统管理 / 集成平台 / BOS / 移动与消息平台 |
+**明细信息在单据体实体里。** 单据头是第 1 个实体，之后每个实体是一张表：
+单据体（明细行）、子单据体、多行文本表……过滤条件用单据统计时通常要打到单据体
+的键上（`FQty`、`FMaterialId`、`FPrice`…），而组织/客户/日期在单据头。字段文件里
+按实体分节，就是为了这件事一眼可见。
 
 ## 怎么用
 
 ```text
-用户：查一下这个月其他应收单
- 1. 不知道 form_id → 打开 objects/finance-ar.md，在「对象一览」里找到「其他应收单」
+用户：查一下这个月其他应收单的明细
+ 1. 不知道 form_id → objects/index.md 搜「其他应收单」
     → form_id 候选 AR_OTHERRECABLE · 日期 FDATE · 状态 FDocumentStatus
- 2. 把大小写照抄下来（最容易跳过、也最贵的一步）
- 3. query_metadata(<候选>) 确认键真实存在；报「业务对象不存在」时再调大小写
- 4. 再写 filter_string
+ 2. 打开 objects/fields/AR_OTHERRECABLE.md
+    → 看到 `## 1. 表单头` / `## 2. 单据体` 两节，明细字段（物料、数量、金额）在第 2 节
+ 3. 大小写照抄，query_metadata 再确认一次，然后写 filter_string
 ```
 
-**`form_id` 候选 ≠ `form_id`。** 候选是「表名去掉 `T_`/`V_` 前缀」，而 `form_id` 由
-BOS 元数据决定、大小写敏感。本账套已知的反例：`T_AR_RECEIVABLE` 对应
-`AR_receivable`（小写 `r`），大写写法报业务对象不存在。
-
-**不要**把本目录的字段清单当成「已验证可用」。它是元数据声明，物理表可能缺列
+**不要**把本目录当成「已验证可用」。它是元数据声明，物理表可能缺列
 （见 `../shared/field-reference.md` §十二）；第一次用某张单据时仍要 `query_metadata`。
 
-**字段没列全是有意的。** 每个常查对象只列业务含义明确的约 30 个字段；剩余的自定义
-字段（`F_BGP_*` / `F_KDF_*` / `F_PAEZ_*` 这类前缀）各账套不同，只能现场发现。
-系统记账字段（创建人、审核人、作废状态、打印次数、预设字段…）在每个对象上都有、
-几乎从不用于过滤，已统一从清单里剔除：
+## 覆盖范围（重要）
+
+本账套的元数据导出**只包含下面 9 个模块**，销售 / 采购 / 库存（供应链）**不在其中**：
+
+| 已覆盖 | 未覆盖 |
+|---|---|
+| 生产制造、财务会计、税务管理、成本管理、资产管理、员工服务、客户关系管理、系统管理、基础管理、BOS | **销售管理、采购管理、库存管理** |
+
+因此：
+
+- **销售订单 / 采购订单 / 销售出库单 / 采购入库单 / 发货通知单** 在本目录里只有
+  财务或成本视角的**引用视图**（`V_CN_SALORDER` 7 个字段、`V_AP_SALOUTSTOCK`
+  12 个字段……），**不是**真实表单结构。它们的字段以
+  `../shared/field-reference.md` 的实测表与 `query_metadata` 为准。
+- 需要真实结构时，在 ERP 里重新做一次「元数据导出」（勾上销售/采购/库存），把 HTML
+  放进 `resources/` 再运行生成脚本。
+
+## 系统记账字段没有列出
+
+下列字段在每个对象上都存在、几乎从不用于过滤，已统一从字段清单里剔除
+（它们仍在 `query_metadata` 里）：
 
 ```text
 FCreatorId FCreateDate FModifierId FModifyDate FApproverId FApproveDate
@@ -471,6 +579,10 @@ FDocumentStatus FDOCUMENTSTATUS FBIZTYPE FOBJECTTYPEID FMasterId
 FISDRAFT FISDELETE FISVALID FCONTROLUNITID FPRESET* FPrintCount FRowId FRowKey
 FVersion FLocaleId FSysPreset FIsSysPreset
 ```
+
+> 注意 `FDocumentStatus` / `FDOCUMENTSTATUS` 也在这个清单里 —— 它们作为**状态键**
+> 单独写在每个对象的表头元信息（`日期键` / `状态键`）与 `index.md` 的列上，不在字段
+> 明细里重复。
 
 ## 重新生成
 
@@ -482,6 +594,11 @@ python3 scripts/build_object_dictionary.py resources/*.html
 导出是 UTF-16LE，脚本自动识别。业务域归属在脚本的 `DOMAIN` 字典里 —— 新增 ERP 模块
 时在那里加一行，否则会落到 `platform.md`。
 """
+
+
+def _safe_filename(stem: str) -> str:
+    """`form_id` 里可能有 `(` / `/` 之类；落盘时换成下划线。"""
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", stem)
 
 
 def main(argv: list[str]) -> int:
@@ -507,22 +624,66 @@ def main(argv: list[str]) -> int:
     for r in recs:
         r["domain"] = DOMAIN.get((r["module"], r["group"]), "platform")
         r["tier"] = tier_of(r)
+        r["fname"] = _safe_filename(r["form_id"])
+
+    # fields/<form_id>.md 的文件名在理论上可能撞（同 form_id 不同对象）。
+    # 撞了就把业务域拼进去，并在日志里点名 —— 静默覆盖等于丢字段。
+    seen: dict[str, str] = {}
+    collisions = []
+    for r in recs:
+        if r["tier"] == "cold":
+            continue
+        if r["fname"] in seen:
+            collisions.append((r["fname"], seen[r["fname"]], r["name"]))
+            r["fname"] = _safe_filename(f"{r['form_id']}__{r['domain']}")
+        else:
+            seen[r["fname"]] = r["name"]
+    for stem, a, b in collisions:
+        print(f"  field-file collision on {stem}: {a} / {b} -> renamed", file=sys.stderr)
 
     by_domain: dict[str, list[dict]] = defaultdict(list)
     for r in recs:
         by_domain[r["domain"]].append(r)
 
     args.out.mkdir(parents=True, exist_ok=True)
+    fields_dir = args.out / "fields"
+    fields_dir.mkdir(exist_ok=True)
+
     written = []
     for domain in sorted(by_domain):
         items = sorted(
             by_domain[domain],
-            key=lambda r: (0 if r["tier"] == "hot" else 1, r["module"], r["group"], r["name"]),
+            key=lambda r: (0 if r["tier"] == "hot" else 1 if r["tier"] == "warm" else 2,
+                           r["module"], r["group"], r["name"]),
         )
-        text = render_domain(domain, items)
+        text = render_domain(domain, items, len(recs))
         (args.out / f"{domain}.md").write_text(text, encoding="utf-8")
         written.append((f"{domain}.md", len(items), len(text)))
 
+    field_files = 0
+    field_chars = 0
+    for r in recs:
+        if r["tier"] == "cold":
+            continue
+        # 一律用 `fname`（已过防冲突重命名），不要用裸 form_id —— 同名对象会让后写的
+        # 那份静默覆盖前一份，索引里的链接就指向了错的单据。
+        target = fields_dir / f"{r['fname']}.md"
+        r["field_file"] = f"fields/{target.stem}.md"
+        text = render_field_file(r)
+        target.write_text(text, encoding="utf-8")
+        field_files += 1
+        field_chars += len(text)
+
+    # 清理上一轮残留：对象改名/降级后旧字段文件会留下来，索引里却已经找不到，
+    # 读到就是过期信息。只删本脚本产出的 .md，不碰别的。
+    live = {Path(r["field_file"]).name for r in recs if r["tier"] != "cold"}
+    for stale in fields_dir.glob("*.md"):
+        if stale.name not in live:
+            stale.unlink()
+
+    index = render_index(recs, by_domain)
+    (args.out / "index.md").write_text(index, encoding="utf-8")
+    written.append(("index.md", len(recs), len(index)))
     (args.out / "README.md").write_text(README, encoding="utf-8")
     written.append(("README.md", 0, len(README)))
 
@@ -530,7 +691,8 @@ def main(argv: list[str]) -> int:
     for name, n, size in sorted(written, key=lambda x: -x[2]):
         total += size
         print(f"  {name:22s} objects={n:5d} chars={size:7d}", file=sys.stderr)
-    print(f"total chars {total}", file=sys.stderr)
+    print(f"  fields/*.md            files={field_files:5d} chars={field_chars:7d}", file=sys.stderr)
+    print(f"total chars {total + field_chars}", file=sys.stderr)
     return 0
 
 

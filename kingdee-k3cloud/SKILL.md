@@ -1,6 +1,6 @@
 ---
 name: kingdee-k3cloud
-version: 1.20.0
+version: 1.21.0
 author: libaoliang, Hermes Agent
 license: Apache-2.0
 platforms: [linux, macos, windows]
@@ -99,6 +99,8 @@ the one reference that matches the task with
 | **工具返回值怎么读 / 怎么判完整 / 错误信封** | **`references/shared/mcp-result-contract.md`** |
 | **元数据三层结构 / form_id 从哪来 / 日期状态键大小写** | `references/shared/object-model.md` |
 | **本账套有哪些对象 / 某单据的日期状态键怎么拼** | `references/objects/<业务域>.md`（账套私有，缺失时直接 `query_metadata`） |
+| **只知道中文单据名 → 要 form_id** | `references/objects/index.md`（全账套对象总表） |
+| **要写 `field_keys` / 过滤串 → 要这张单的字段（含明细）** | `references/objects/fields/<form_id>.md` |
 | **过滤条件写法的两种形式**（字符串 vs 数组） | `references/shared/filter-string-forms.md` |
 | 字段是否可用、禁用清单、命名陷阱 | `references/shared/field-reference.md` |
 | 分类体系（四级/三级/二级/一级）与探测顺序 | `references/rules/sales-business-rules.md` §六 |
@@ -126,6 +128,14 @@ the one reference that matches the task with
 标准流程。**这些域没有专属 workflow** —— 只有 `rules/sales-business-rules.md` 有定论的
 口径可以套用，其余必须向用户确认（`references/shared/clarification-rules.md`）。
 
+对象字典分三层，**按需要去的深度逐级下钻**：
+
+| 想知道 | 打开 |
+|---|---|
+| 中文名 → `form_id` / 表 / 日期状态键（全账套） | `references/objects/index.md` |
+| 本域有哪些对象、各由哪些实体表组成 | `references/objects/<域>.md` |
+| **这张单的全部字段**（含单据体 / 子单据体 = 明细） | `references/objects/fields/<form_id>.md` |
+
 | 域 | 对象字典 | 域 | 对象字典 |
 |---|---|---|---|
 | 应收 / 应付 / 内部往来 | `finance-ar.md` · `finance-ap.md` | 总账 / 报表 / 合并 / 会计平台 | `finance-gl.md` |
@@ -136,6 +146,17 @@ the one reference that matches the task with
 | 物料 / 客户 / 供应商 / 部门 / 组织 | `basedata.md` | 系统设置 / 集成平台 / BOS | `platform.md` |
 
 文件名前的路径统一是 `references/objects/`。
+
+> **`references/objects/` 与 `account-facts.md` 都可能不存在**（`.skill` 分发包里就没有，
+> 它们是账套私有）。`skill_view` 报「File not found」时不要重试、不要猜路径，
+> **直接 `query_metadata(form_id)`** —— 它本来就是唯一权威，字典只是省一次调用的索引。
+> 这种情况不算出错，也不必向用户报错。
+>
+> ⚠️ **本账套的元数据导出不含销售 / 采购 / 库存（供应链）模块。** 销售订单、采购订单、
+> 销售出库单、采购入库单、发货通知单在对象字典里只有财务/成本视角的**引用视图**
+> （7~12 个字段），**不是**真实表单结构。这几张单据的字段以
+> `references/shared/field-reference.md` 的实测表 + `query_metadata` 为准。
+> 覆盖范围详见 `references/objects/README.md`。
 
 Before assuming a field name is absent, grep this skill's reference files for it
 (whatever search tool your runtime provides). They contain the field names, mappings and
@@ -411,18 +432,23 @@ tool call; the MCP tools write csv/ndjson only, never `.xlsx`.
    见 `references/shared/clarification-rules.md` §一。
 1. **Confirm the form.** 三处查 ID，按可靠性排序，**命中即停**：
    1. `references/shared/account-facts.md`「表单 ID 核对结果」—— 本账套已验证过的；
-   2. `references/objects/<域>.md` 的「对象一览」—— 本账套全量对象与 `form_id` 候选；
+   2. `references/objects/index.md` —— 本账套全量对象总表（1342 个），按中文名搜；
    3. 上面的 Form IDs 表 —— 跨账套常见值，**必须**再用一次 `query_metadata` 确认。
    同时从同一行抄下**日期键与状态键的拼法**（规则 4.5）。
-   这两个文件都可缺失：`references/shared/account-facts.md` 是本地私有，`objects/` 是账套私有导出。
+   这些文件都可缺失：`account-facts.md` 是本地私有，`objects/` 是账套私有导出。
    **缺失时就地 `query_metadata`，不要报错，也不要凭 Form IDs 表硬上。**
+   - **要写 `field_keys` 或过滤串时，先开该单的字段文件**：
+     `references/objects/fields/<form_id>.md`。它按实体分节 —— 第 1 节是单据头，
+     之后是单据体 / 子单据体（**明细字段在这里**）。组织、客户、日期在单据头；
+     物料、数量、单价、金额、税额在单据体。**不要用别的单据的字段名套**，
+     跨表单同名不同义、甚至不存在，都用 500 或 0 行结账。
    - **提到任何分类名（`A1-UV`、`AT1BH`、`NOR定制片`、`离焦镜` …）时，先查
      `references/shared/account-facts.md` 的「分类值字典」。** 本账套的分类值既有编码也有中文名，
      **不能从字面形态判断** ——`A1-UV` 看起来像产品代号，实际是四级分类值
      `手术产品/人工晶状体/非球面晶体/A1-UV`。字典命中就直接用，不要重新推断，
      更不要改成 `FMaterialId.FName like` 去查物料名称。
-   - **报「业务对象不存在」时不要连猜三个名字。** 去 `references/objects/` 按中文名
-     搜候选，或换一次大小写（本账套已知 `T_AR_RECEIVABLE` → `AR_receivable`）。
+   - **报「业务对象不存在」时不要连猜三个名字。** 去 `references/objects/index.md` 按
+     中文名搜候选，或换一次大小写（本账套已知 `T_AR_RECEIVABLE` → `AR_receivable`）。
 2. **Decide the shape of the answer.** A list/detail question gets the column grid; a
    汇总/分析/排名/趋势/对比 question gets the computed result and its basis. Do not ship 29
    columns when the question asked for a number.
@@ -518,8 +544,11 @@ Before reporting success:
   汇编，**不能单独作为"本实例已验证"的依据**（见该文件开头的来源分节表）。
 - **日期/状态键与对象对得上**：用的是该单据自己的拼法（规则 4.5），不是从别的模块
   抄来的。核对来源：本次 `query_metadata` 或 `references/objects/<域>.md`。
-- **`form_id` 不是猜的**：来自 `account-facts.md` / `references/objects/` /
+- **`form_id` 不是猜的**：来自 `account-facts.md` / `references/objects/index.md` /
   本次 `query_metadata` / 用户，四条来源之一；没有从「表名看着像」直接拼。
+- **字段是从这张单自己的字段文件来的**：`references/objects/fields/<form_id>.md` 或本次
+  `query_metadata` —— 没有从别的单据搬字段名。**明细字段（物料/数量/单价/金额/税额）在
+  单据体实体，组织/客户/日期在单据头**，层次没错位。
 - **口径都写明了**：日期字段、状态过滤、统计字段、是否扣退货、是否排除换货。
 - **销售金额用对了字段**：金额三项齐全 —— 价税合计 `FAllAmount_LC`、不含税 `FAmount_LC`、
   税额 `FTaxAmount_LC`（均本位币·行级）；数量用 `FQty`；日期用 `FDate`。

@@ -10,7 +10,7 @@
 
 **核心价值：**
 - **减少试错**：内置各模块已验证字段名与字段级陷阱（`references/shared/field-reference.md`），避免因猜字段名触发金蝶 500 错误
-- **对象字典**：从账套元数据导出生成的 `references/objects/`，逐对象给出 `form_id` 候选与日期/状态键拼法——金蝶的 `FDate` 与 `FDATE` 在同一账套里并存，猜错就是 500
+- **对象字典（三层下钻）**：`objects/index.md` 查中文名 → `form_id`；`objects/<域>.md` 看实体结构；`objects/fields/<form_id>.md` 看这张单的**全部字段（含明细）**。金蝶的 `FDate` 与 `FDATE` 在同一账套里并存，猜错就是 500
 - **封装你自己的二开知识**：每家金蝶部署都有不同的自定义字段（`F_` 前缀）和业务流程——`references/shared/object-model.md` 教 Agent 用 `query_metadata` 发现你的实际字段结构，并沉淀成可复用的知识，而不是写死某一家公司的字段
 - **完整工作流**：经营日报、客户查询、销售/库存分析、订单追踪等场景的最优查询路径已预置好
 
@@ -129,13 +129,19 @@ kingdee-k3cloud/
     │   ├── material-attribute-join.md
     │   └── material-code-segments.md
     └── objects/                   # 对象层：本账套对象字典（私有，由脚本生成）
-        ├── README.md                  # 用法与重新生成
-        ├── production-mgmt.md …       # 一个 ERP 二级模块一个文件
-        └── …
+        ├── README.md                  # 用法 / 覆盖范围 / 重新生成
+        ├── index.md                   # 全账套 1342 个对象：中文名 → form_id / 表 / 日期状态键
+        ├── production-mgmt.md …       # 一个 ERP 二级模块一个文件（14 个）
+        └── fields/
+            └── <form_id>.md           # 一个对象一份：全部字段，按实体分节（538 个）
 ```
 
 `objects/` 由 `scripts/build_object_dictionary.py` 从 ERP「元数据导出」生成，
 含本账套真实表名，**不进版本库、不进分发包**；缺失时 Agent 直接走 `query_metadata`。
+
+字段文件按**实体**分节是这个设计的核心：`## 1. 单据头` 是组织/客户/日期，
+`## 2. 单据体` 是物料/数量/单价/金额/税额（**明细就在这里**）。判断一个键属于哪一层
+看节标题即可，不必记 `_H` / `_D` 后缀规律 —— 金蝶的部署里反例很多。
 
 ## 覆盖场景
 

@@ -5,6 +5,52 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.21.0] - 2026-12-17
+
+### Added — 对象字典下沉到字段级：`form_id` → 实体 → 字段
+
+1.20.0 的对象字典只到「对象」一层：`form_id`、表名、日期/状态键、约 30 个常用字段。
+问题是用户问「查某单据的**明细**」时，仍要现场 `query_metadata` 才知道明细字段叫什么。
+本版把字典下沉到字段级，分三层：
+
+| 层 | 文件 | 回答什么 |
+|---|---|---|
+| 索引 | `objects/index.md` | 全账套 1342 个对象：中文名 → `form_id` 候选 / 实体表 / 类型 / 日期 / 状态 / 字段数 |
+| 业务域 | `objects/<域>.md`（14 个） | 本域对象清单；常查对象列出**实体表结构**（单据头 / 单据体 / 子单据体）与常用键 |
+| 字段 | `objects/fields/<form_id>.md`（538 个） | **一个对象的全部字段**，按实体分节，逐字段给出 标识 / 标题 / 类型 / 常用标记 |
+
+**按实体分节是这次改动的关键。** 每个 `## N. <实体名>` 就是一个实体：第 1 节是单据头
+（组织、客户、日期），之后是单据体 / 子单据体（物料、数量、单价、金额、税额 = 明细）。
+「这个键在单据头还是单据体」从此看节标题即可，不必再靠 `_H` / `_D` 后缀猜 ——
+本账套到处都有反例。
+
+规模：1342 对象 / 35,019 字段，558 个对象有字段文件，单文件平均 2.9 KB（按需加载）。
+
+### Fixed — 三个生成器缺陷（都会让字段清单悄悄出错）
+
+1. **`COLD_TITLE` 里的「通知」误伤真实单据。** `生产发料通知单` 因名字含「通知」被判成
+   配置类，字段清单整个不生成。已从关键词表移除「通知」「单据」。
+2. **系统记账字段没被过滤。** `BOILERPLATE` 只写了 `FCreator` 而数据里是 `FCreatorId`，
+   正则永远不命中 —— 每个实体都多出十几个创建人/审核人/作废字段。改用
+   `(?i:)` 不区分大小写 + `(Id)?` 可选后缀。
+3. **同名对象静默覆盖字段文件。** `ORG_ORGANIZATIONS` 有 5 个对象、`ER_EXPENSEREIMB`
+   有 2 个，都写同一个文件名，后写的覆盖前一份，索引链接指向错的单据。现在冲突时
+   拼业务域重命名，并清理上一轮残留文件。
+
+### Fixed — 引用校验升级为两段
+
+`scripts/check_references.py` 原来只校验 `references/...` 形式。本版新增对象字典内部
+链接（`objects/fields/<form>.md`）的校验 —— 800+ 条链接里错一条就是「读到了另一张单据
+的字段」，属于静默错答而非 404。当前 699 条引用 / 0 断链。
+
+### Documented — 导出覆盖边界
+
+本账套元数据导出只含 10 个模块（生产制造、财务会计、税务管理、成本管理、资产管理、
+员工服务、客户关系管理、系统管理、基础管理、BOS），**不含销售 / 采购 / 库存**。
+销售订单、采购订单、销售出库单、采购入库单、发货通知单在字典里只有财务/成本视角的
+引用视图（7~12 字段），不是真实表单。这个边界写进了 `objects/README.md`、
+`shared/object-model.md` §七 与 `SKILL.md`「按业务域找对象」，避免被当成完整字段表用。
+
 ## [1.20.0] - 2026-12-17
 
 ### Added — 参考文件按职责分四层，新增账套对象字典
@@ -823,6 +869,7 @@ no narrating tool calls the user can see ← 压制"调用前说明"
 - `references/periodic-report-workflow.md`, `customization-guide.md`
 - GitHub Actions release workflow: packages `.skill` file on tag push
 
+[1.21.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.20.0...v1.21.0
 [1.20.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.19.0...v1.20.0
 [1.16.0]: https://github.com/libaoliang34/kingdee-k3cloud-skill/compare/v1.15.0...v1.16.0
 [1.8.0]: https://github.com/libaoliang34/kingdee-k3cloud-skill/releases
