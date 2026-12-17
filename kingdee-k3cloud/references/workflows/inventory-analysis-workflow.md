@@ -164,7 +164,9 @@ query_bill_to_file(
 )
 ```
 
-> ⚠️ SAL_OUTSTOCK 的物料字段需验证。如报错，改用 `FBillNo` 查列表后用 `view_bill` 逐条查看明细。
+> ✅ **已实测（2026-12-17）**：`SAL_OUTSTOCK` 的 `FMaterialId.FNumber`、
+> `FMaterialId.FName`、`FCreateDate` 均可直接查，单据体物料字段与销售订单同名。
+> 不需要退化成 `view_bill` 逐条看。
 
 **Step 3** — 对比：有库存但不在近期出库列表中的物料 = 呆滞库存
 

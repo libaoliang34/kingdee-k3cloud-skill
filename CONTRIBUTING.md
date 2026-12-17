@@ -59,6 +59,7 @@ catch the citation if you move things later.
   business data. Never commit `account-facts.md`, `objects/`, or the raw metadata
   exports; they contain the customer's real table and organization names.
 - Regenerate the object dictionary with
+  `python3 scripts/probe_form_ids.py` then
   `python3 scripts/build_object_dictionary.py resources/*.html` — don't edit its output.
 
 ## Reporting Issues

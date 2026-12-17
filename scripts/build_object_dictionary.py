@@ -37,6 +37,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from collections import Counter, defaultdict
@@ -197,6 +198,17 @@ DOMAIN = {
     ("经营分析", "数字大屏"): "crm",
     ("基础管理", "基础资料"): "basedata",
     ("基础管理", "组织管理"): "basedata",
+    # 供应链（2026-12 新增导出）。四个域按「查完之后干什么」切，不按 ERP 菜单切：
+    # 销售侧要口径、库存侧要余量与批次、采购侧要比价与到货、条码与协同属配置/设备。
+    ("供应链", "销售管理"): "scm-sales",
+    ("供应链", "信用管理"): "scm-sales",
+    ("供应链", "库存管理"): "scm-inventory",
+    ("供应链", "供应链基础管理"): "scm-inventory",
+    ("供应链", "采购管理"): "scm-purchase",
+    ("供应链", "供应商管理"): "scm-purchase",
+    ("供应链", "供应商协同平台"): "scm-purchase",
+    ("供应链", "组织间结算"): "scm-inventory",
+    ("供应链", "条码管理"): "scm-barcode",
 }
 
 TITLES = {
@@ -213,6 +225,10 @@ TITLES = {
     "crm": "客户关系与经营分析",
     "basedata": "基础资料与组织",
     "platform": "平台 · 系统 · BOS",
+    "scm-sales": "供应链 · 销售",
+    "scm-purchase": "供应链 · 采购",
+    "scm-inventory": "供应链 · 库存与结算",
+    "scm-barcode": "供应链 · 条码",
 }
 
 # 标题命中即视为配置/日志类。这类对象不给字段文件。
@@ -239,11 +255,40 @@ HOT_TITLE = re.compile(
 # 这几个基础资料即使没有 FBillNo 也要给完整字段：跨模块到处都引用它们。
 HOT_MASTERDATA = {"物料", "客户", "供应商", "组织机构", "部门", "员工"}
 
+# 报表型查询对象：没有 `FBillNo`/`FNumber`，但用户天天查，字段必须能一眼看到。
+# 判定依据是「它是某个高频问题的唯一数据源」，不是字段形态。
+HOT_REPORT_OBJECTS = {
+    "即时库存",  # 在手库存的唯一来源，`Qty` 问题的起点
+    "库存余额",  # 期末/期初结存
+    "收发存汇总表",
+    "库存状态转换",
+    "批号主档",
+    "序列号主档",
+    "客户物料对应表",
+}
+
 DATE_KEYS = ("FDATE", "FBIZDATE", "FDOCUMENTDATE")
 STATUS_KEYS = ("FDOCUMENTSTATUS", "FSTATUS", "FCLOSESTATUS")
 
 # 单表单字段文件里，超过这个宽度就把「标题」列截断 —— 有少数自定义字段标题很长。
 MAX_TITLE = 42
+
+
+def _load_verified() -> dict[str, str]:
+    """读取实测覆盖表；缺失或损坏时返回空表（生成器必须能在裸仓库里跑）。
+
+    为什么不放进代码里当字面量：这份表有几百条、随每次元数据导出刷新，写在 .py 里
+    会让 diff 变成噪音，也没法被 `probe_form_ids.py` 自动维护。放在 objects/ 下与
+    其余生成物同生命周期。
+    """
+    path = Path(__file__).resolve().parent.parent / (
+        "kingdee-k3cloud/references/objects/verified_form_ids.json"
+    )
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
 
 
 def kind_of(keys: set[str]) -> str:
@@ -262,14 +307,38 @@ def key_of(keys: set[str], wanted: tuple[str, ...]) -> str:
     return ""
 
 
-def candidate_form_id(table: str) -> str:
+# 实测验证过的 `form_id`（中文名 → 真实 ID），2026-12-17 对活账套逐个
+# `query_metadata` 探测所得。**只收表名推导错的那些** —— 大小写不同但字面接近的
+# 不算错（名称匹配大小写不敏感）。
+#
+# 为什么必须实测：`form_id` 是 BOS 元数据里的对象标识，与物理表名无函数关系。
+# `T_SAL_ORDER` → `SAL_SaleOrder`、`T_PUR_RECEIVE` → `PUR_ReceiveBill`、
+# `T_STK_STKTRANSFERIN` → `STK_TransferDirect`… 没有任何规则能算出来。
+#
+# 数据在 `references/objects/verified_form_ids.json`，由 `scripts/probe_form_ids.py`
+# 生成。加载失败（文件不在、JSON 坏）时退化为空表 —— 生成器仍能跑，只是全部用表名
+# 推导值，所以这里**不要**让异常冒出去。
+VERIFIED_FORM_ID: dict[str, str] = _load_verified()
+
+
+def candidate_form_id(table: str, name: str = "") -> str:
     """表名去掉 `T_` / `V_` / `t_` 前缀，作为 `form_id` 的候选写法。
 
-    这是**候选**，不是结论：`form_id` 由 BOS 元数据决定，而表名不携带这个信息
-    （本账套 `T_AR_RECEIVABLE` 对应的权威 form_id 是 `AR_receivable`，小写 r ——
-    大小写不同的写法都能查到，但返回的 `Id` 才是该记下来的值）。
-    用法是先按候选 `query_metadata` 验一次，取返回的 `Id` 作为最终写法。
+    **表名推不出 `form_id`。** `form_id` 是 BOS 元数据里的对象标识，与物理表名
+    之间只有「大致相关」：`T_SAL_ORDER` → `SAL_SaleOrder`、
+    `T_PUR_RECEIVE` → `PUR_ReceiveBill`、`T_STK_STKTRANSFERIN` → `STK_TransferDirect`。
+    这些都不是靠规则能算出来的，本文件里的 `VERIFIED_FORM_ID` 记的是**实测**结果。
+
+    所以这里是三级取值的第二级：
+    1. `VERIFIED_FORM_ID[中文名]` —— 实测已验证，直接用；
+    2. 本函数 —— 表名去前缀，大小写多数情况可用（匹配大小写不敏感）；
+    3. 用户现场 `query_metadata` —— 唯一权威。
+
+    另外大小写也不携带信息：`AR_RECEIVABLE` 与 `AR_receivable` 都能查到同一个
+    对象，只有返回的 `Id` 才是权威写法，字段文件里都标了「候选」而不是「就是」。
     """
+    if name in VERIFIED_FORM_ID:
+        return VERIFIED_FORM_ID[name]
     return re.sub(r"^[TtVv]{1,2}_", "", table)
 
 
@@ -288,7 +357,8 @@ def shape(form: dict) -> dict | None:
         "group": form["group"],
         "kind": kind_of(keys),
         "table": head["table"],
-        "form_id": candidate_form_id(head["table"]),
+        "form_id": candidate_form_id(head["table"], form["name"]),
+        "form_id_derived": re.sub(r"^[TtVv]{1,2}_", "", head["table"]),
         "orm": head.get("orm", ""),
         "pk": head.get("pk", ""),
         "entry_pk": next((e.get("pk", "") for e in ents[1:] if e.get("pk")), ""),
@@ -324,6 +394,11 @@ def tier_of(rec: dict) -> str:
         return "hot"
     if rec["kind"] == "单据" and not COLD_TITLE.search(rec["name"]):
         return "hot"
+    # 没有 `FBillNo` / `FNumber` 的不一定是配置对象：即时库存、收发存这类**报表型
+    # 查询对象**同样是最高频入口，但它们靠 `FID` 标识、字段标题里全是数量金额，
+    # 会被 `kind_of` 判成「辅助」。名单在这里补，别去动 `kind_of` 的判据。
+    if rec["name"] in HOT_REPORT_OBJECTS:
+        return "hot"
     if rec["kind"] == "辅助" or COLD_TITLE.search(rec["name"]):
         return "cold"
     return "warm"
@@ -349,6 +424,10 @@ FIELD_INTRO = """# 字段清单 · {name}
 
 def render_field_file(rec: dict) -> str:
     meta = []
+    if rec["name"] in VERIFIED_FORM_ID:
+        meta.append(
+            f"> ✅ **此 ID 已实测验证**（表名推导出的是 `{rec['form_id_derived']}`）"
+        )
     if rec["date"]:
         meta.append(f"> 日期键 `{rec['date']}`")
     if rec["status"]:
@@ -427,10 +506,11 @@ def render_domain(stem: str, items: list[dict], total: int) -> str:
         "> `query_metadata(form_id)` 为准。口径见 `../rules/`，字段陷阱见",
         "> `../shared/field-reference.md`。",
         ">",
-        "> **`form_id` 候选 ≠ `form_id`。** 候选是表名去掉 `T_`/`V_` 前缀，而 `form_id`",
-        "> 由 BOS 元数据决定。大小写不敏感（`AR_RECEIVABLE` 与 `AR_receivable` 都能查），",
-        "> 但**返回的 `Id` 才是权威写法**，记它。报「业务对象不存在」说明名字本身错，",
-        "> 换大小写救不回来 —— 该 `query_metadata` 重新探名。",
+        "> **`form_id` 候选 ≠ `form_id`。** 带 ✅ 的是本账套实测验证过的值；",
+        "> 其余按表名去 `T_`/`V_` 前缀推导，**可能偏** —— `T_SAL_ORDER` 会推出",
+        "> `SAL_ORDER`（实测不存在），真值是 `SAL_SaleOrder`。两种写法都可能与",
+        "> `query_metadata` 返回的 `Id` 不同：名称匹配大小写不敏感，报「业务对象",
+        "> 不存在」说明**名字本身**错，换大小写救不回来 —— 现场探名。",
         ">",
         "> **日期/状态键的拼法不统一**（`FDate` 与 `FDATE` 并存、两条独立的轴）。",
         "> 照抄本表的拼法；写错就是 500，而写错的 0 行结果与「确实没数据」长得一样。",
@@ -443,8 +523,10 @@ def render_domain(stem: str, items: list[dict], total: int) -> str:
         "|---|---|---|---|---|---|---|",
     ]
     for r in items:
+        # ✅ = 实测验证过的 ID（表名推不出来）；无标记 = 按表名推导，可能偏
+        verified = "✅ " if r["name"] in VERIFIED_FORM_ID else ""
         out.append(
-            f"| {r['name']} | `{r['form_id']}` | {r['kind']} | "
+            f"| {r['name']} | {verified}`{r['form_id']}` | {r['kind']} | "
             f"{r['date'] or '—'} | {r['status'] or '—'} | "
             f"{order_string_of(r) or '—'} | {r['nfields']} |"
         )
@@ -501,9 +583,13 @@ INDEX_HEAD = """# 对象总表（`form_id` ↔ 中文名）
 > **只知道中文单据名、不知道 `form_id` 时从这里查。** 覆盖 {n} 个对象 / {d} 个业务域。
 > 逐对象的字段清单在 `fields/<form_id>.md`（仅常查对象有）。
 >
-> `form_id` 候选 = 表名去掉 `T_`/`V_` 前缀，**不是**结论：`form_id` 由 BOS 元数据
-> 决定。大小写不敏感，但**返回的 `Id` 才是权威写法** —— 本账套 `T_AR_RECEIVABLE`
-> 的权威值是 `AR_receivable`（小写 r），照抄这个。
+> `form_id` 候选，**不是**结论：`form_id` 由 BOS 元数据决定，与物理表名之间
+> **没有函数关系**。`✅` 标记 = 本站对活账套逐个 `query_metadata` 实测验证过的值
+> （共 {nv} 个），可直接用；无标记的是按表名去 `T_`/`V_` 前缀推的，可能偏 ——
+> 典型反例 `T_SAL_ORDER` 推出 `SAL_ORDER`（实测不存在），真值是 `SAL_SaleOrder`。
+>
+> 无论哪种，**返回的 `Id` 才是权威写法**；报「业务对象不存在」说明名字本身错，
+> 换大小写救不回来（名称匹配大小写不敏感）。
 >
 > **`V_` = 视图。** 视图字段远少于真实表单，且日期/状态键的拼法可能与主表不同。
 > 首实体落在 `V_*` 上的对象，本账套的导出里**没有**它的主表结构 —— 要用真实字段
@@ -516,7 +602,7 @@ def render_index(recs: list[dict], domains: dict[str, list[dict]]) -> str:
     date_low = sum(1 for r in recs if r["date"] == "FDate")
     st_cap = sum(1 for r in recs if r["status"] == "FDOCUMENTSTATUS")
     st_low = sum(1 for r in recs if r["status"] == "FDocumentStatus")
-    out = [INDEX_HEAD.format(n=len(recs), d=len(domains)).rstrip(), ""]
+    out = [INDEX_HEAD.format(n=len(recs), d=len(domains), nv=len(VERIFIED_FORM_ID)).rstrip(), ""]
     # 统计行必须放在表头**之前**：放进表格中间会让整张表在 Markdown 里断开。
     out.append(
         f"日期键：`FDate` {date_low} · `FDATE` {date_cap}；"
@@ -533,8 +619,9 @@ def render_index(recs: list[dict], domains: dict[str, list[dict]]) -> str:
     out.append("| 对象 | `form_id` 候选 | 实体表 | 类型 | 日期 | 状态 | 排序键 | 字段数 | 业务域 |")
     out.append("|---|---|---|---|---|---|---|---|---|")
     for r in sorted(recs, key=lambda r: (r["domain"], r["name"])):
+        verified = "✅ " if r["name"] in VERIFIED_FORM_ID else ""
         out.append(
-            f"| {r['name']} | `{r['form_id']}` | `{r['table']}` | {r['kind']} | "
+            f"| {r['name']} | {verified}`{r['form_id']}` | `{r['table']}` | {r['kind']} | "
             f"{r['date'] or '—'} | {r['status'] or '—'} | "
             f"{order_string_of(r) or '—'} | {r['nfields']} | "
             f"[{r['domain']}]({r['domain']}.md) |"
@@ -631,22 +718,51 @@ objects/index.md              中文名 → form_id 候选 / 表 / 日期状态�
 **不要**把本目录当成「已验证可用」。它是元数据声明，物理表可能缺列
 （见 `../shared/field-reference.md` §十二）；第一次用某张单据时仍要 `query_metadata`。
 
-## 覆盖范围（重要）
+## 覆盖范围
 
-本账套的元数据导出**只包含下面 9 个模块**，销售 / 采购 / 库存（供应链）**不在其中**：
+本账套的元数据导出覆盖 **10 个 ERP 模块**，2026-12 补齐了供应链：
 
-| 已覆盖 | 未覆盖 |
+| 模块 | 本目录里的域文件 |
 |---|---|
-| 生产制造、财务会计、税务管理、成本管理、资产管理、员工服务、客户关系管理、系统管理、基础管理、BOS | **销售管理、采购管理、库存管理** |
+| 供应链（销售 / 采购 / 库存 / 条码 / 协同 / 结算） | `scm-sales.md` · `scm-purchase.md` · `scm-inventory.md` · `scm-barcode.md` |
+| 生产制造 | `production-mgmt.md` · `production-plan.md` |
+| 财务会计 | `finance-ar.md` · `finance-ap.md` · `finance-gl.md` · `cashier.md` · `expense.md` |
+| 税务管理 | `tax.md` |
+| 成本管理 | `cost.md` |
+| 资产管理 | `asset.md` |
+| 客户关系管理 / 经营分析 | `crm.md` |
+| 基础管理（基础资料 / 组织） | `basedata.md` |
+| 系统管理 / BOS | `platform.md` |
 
-因此：
+供应链的具体实体表可能与财务侧的**引用视图**重名而字段更全（`V_AP_SALOUTSTOCK`
+11 个字段 vs `T_SAL_OUTSTOCK` 380 个）。生成器按「`T_*` 主表优先、字段多者胜」
+去重，所以同名对象保留的是真实表单。
 
-- **销售订单 / 采购订单 / 销售出库单 / 采购入库单 / 发货通知单** 在本目录里只有
-  财务或成本视角的**引用视图**（`V_CN_SALORDER` 7 个字段、`V_AP_SALOUTSTOCK`
-  12 个字段……），**不是**真实表单结构。它们的字段以
-  `../shared/field-reference.md` 的实测表与 `query_metadata` 为准。
-- 需要真实结构时，在 ERP 里重新做一次「元数据导出」（勾上销售/采购/库存），把 HTML
-  放进 `resources/` 再运行生成脚本。
+## `form_id` 为什么带 ✅
+
+`form_id` 是 BOS 元数据里的对象标识，**与物理表名没有函数关系**。按表名去前缀只能
+得到一个候选，而且会错：
+
+| 中文名 | 物理表 | 按表名推 | 实际 `form_id` |
+|---|---|---|---|
+| 销售订单 | `T_SAL_ORDER` | `SAL_ORDER` ✗ | `SAL_SaleOrder` ✅ |
+| 收料通知单 | `T_PUR_RECEIVE` | `PUR_RECEIVE` ✗ | `PUR_ReceiveBill` ✅ |
+| 采购订单 | `T_PUR_POORDER` | `PUR_POORDER` ✗ | `PUR_PurchaseOrder` ✅ |
+| 直接调拨单 | `T_STK_STKTRANSFERIN` | `STK_STKTRANSFERIN` ✗ | `STK_TransferDirect` ✅ |
+
+所以本目录维护一份**实测覆盖表** `verified_form_ids.json`：对活账套逐个
+`query_metadata` 探过、且返回的中文名与对象名一致的值。表里带 `✅` 的就是它们。
+
+刷新办法：
+
+```bash
+# 1. 起 MCP server（见 kingdee-k3cloud-mcp）
+python3 scripts/probe_form_ids.py                      # 探名，写 verified_form_ids.json
+python3 scripts/build_object_dictionary.py resources/*.html
+```
+
+没被验证到的对象**保留表名推导值，可以照用**（名称匹配大小写不敏感，例如
+`STK_INSTOCK` 能查到 `STK_InStock`），但探不到就该现场 `query_metadata`。
 
 ## 系统记账字段没有列出
 
@@ -669,6 +785,9 @@ FVersion FLocaleId FSysPreset FIsSysPreset
 
 ```bash
 # 1. ERP 里做「元数据导出」，把 HTML 放回 resources/
+# 2. 探名（需要 MCP server 在跑）—— 刷新 verified_form_ids.json
+python3 scripts/probe_form_ids.py
+# 3. 生成
 python3 scripts/build_object_dictionary.py resources/*.html
 ```
 
@@ -682,17 +801,16 @@ def _safe_filename(stem: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "_", stem)
 
 
-def main(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("exports", nargs="+", type=Path)
-    ap.add_argument("--out", type=Path, default=Path("kingdee-k3cloud/references/objects"))
-    args = ap.parse_args(argv)
+def collect_records(paths: list[Path]) -> list[dict]:
+    """把若干份导出解析成「每个对象一条」的记录表（已按中文名去重）。
 
+    抽成函数是为了让 `probe_form_ids.py` 拿到与生成时**完全相同**的对象集合与候选
+    `form_id` —— 探测脚本和生成器各写一套解析逻辑，迟早会漂移。
+    """
     forms: list[dict] = []
-    for path in args.exports:
+    for path in paths:
         forms.extend(parse_export(path))
     recs = [r for r in (shape(f) for f in forms) if r]
-    print(f"parsed {len(forms)} forms, {len(recs)} with queryable tables", file=sys.stderr)
 
     # 同名对象在导出里会出现多次：`V_*` 是联查视图（字段数是真实表单的一小部分），
     # 出纳模块还会带上别的模块的引用视图。全局按名称去重，优先 `T_*` 主表。
@@ -701,7 +819,18 @@ def main(argv: list[str]) -> int:
         cur = best.get(r["name"])
         if cur is None or better(r, cur):
             best[r["name"]] = r
-    recs = list(best.values())
+    return list(best.values())
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("exports", nargs="+", type=Path)
+    ap.add_argument("--out", type=Path, default=Path("kingdee-k3cloud/references/objects"))
+    args = ap.parse_args(argv)
+
+    n_forms = sum(len(parse_export(p)) for p in args.exports)
+    recs = collect_records(list(args.exports))
+    print(f"parsed {n_forms} forms, {len(recs)} objects", file=sys.stderr)
     for r in recs:
         r["domain"] = DOMAIN.get((r["module"], r["group"]), "platform")
         r["tier"] = tier_of(r)

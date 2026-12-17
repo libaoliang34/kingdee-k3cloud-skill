@@ -10,7 +10,7 @@
 
 **核心价值：**
 - **减少试错**：内置各模块已验证字段名与字段级陷阱（`references/shared/field-reference.md`），避免因猜字段名触发金蝶 500 错误
-- **对象字典（三层下钻）**：`objects/index.md` 查中文名 → `form_id` **+ 排序键**；`objects/<域>.md` 看实体结构；`objects/fields/<form_id>.md` 看这张单的**全部字段（含明细）**。金蝶的 `FDate` 与 `FDATE` 在同一账套里并存，猜错就是 500
+- **对象字典（三层下钻）**：`objects/index.md` 查中文名 → `form_id` **+ 排序键**；`objects/<域>.md` 看实体结构；`objects/fields/<form_id>.md` 看这张单的**全部字段（含明细）**。覆盖含供应链在内的全部 ERP 模块；`form_id` 与物理表名无函数关系（`T_SAL_ORDER` → `SAL_SaleOrder`），字典里带 `✅` 的是对活账套实测过的值
 - **排序键随单据给**：翻页/导出必须传 `order_string`，否则 `OFFSET` 翻页会重行/漏行且行数还对得上。每张单据的主键已推导好（物料是 `FMATERIALID ASC`，不是 `FID ASC`），直接抄
 - **封装你自己的二开知识**：每家金蝶部署都有不同的自定义字段（`F_` 前缀）和业务流程——`references/shared/object-model.md` 教 Agent 用 `query_metadata` 发现你的实际字段结构，并沉淀成可复用的知识，而不是写死某一家公司的字段
 - **完整工作流**：经营日报、客户查询、销售/库存分析、订单追踪等场景的最优查询路径已预置好
@@ -131,10 +131,11 @@ kingdee-k3cloud/
     │   └── material-code-segments.md
     └── objects/                   # 对象层：本账套对象字典（私有，由脚本生成）
         ├── README.md                  # 用法 / 覆盖范围 / 重新生成
-        ├── index.md                   # 全账套 1342 个对象：中文名 → form_id / 表 / 日期状态键
-        ├── production-mgmt.md …       # 一个 ERP 二级模块一个文件（14 个）
+        ├── index.md                   # 全账套 1750 个对象：中文名 → form_id / 表 / 日期状态键
+        ├── verified_form_ids.json     # 实测验证过的 form_id（表名推不出来的那些）
+        ├── production-mgmt.md …       # 一个业务域一个文件（17 个，含 4 个供应链域）
         └── fields/
-            └── <form_id>.md           # 一个对象一份：全部字段，按实体分节（538 个）
+            └── <form_id>.md           # 一个对象一份：全部字段，按实体分节（755 个）
 ```
 
 `objects/` 由 `scripts/build_object_dictionary.py` 从 ERP「元数据导出」生成，

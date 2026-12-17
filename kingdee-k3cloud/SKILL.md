@@ -110,6 +110,7 @@ the one reference that matches the task with
 | 销售分析（按客户/业务员/产品） | `references/workflows/sales-analysis-workflow.md` |
 | 周期性报表（周报/月报/对比/Top N；**跨年月度趋势 + 同环比 + 经营建议**走 §七） | `references/workflows/periodic-report-workflow.md` |
 | 库存总览 / 预警 / 呆滞 / 单物料 | `references/workflows/inventory-analysis-workflow.md` |
+| **采购链路**（申请→订单→收料→入库→退料；在途、到货、净入库） | `references/workflows/purchase-to-instock-workflow.md` |
 | 订单全生命周期追踪 | `references/workflows/order-tracking-workflow.md` |
 | 导出 CSV/Excel、透视分析 | `references/workflows/export-and-pivot-workflow.md` |
 | **逐单对账**（外部 Excel vs 金蝶） | `references/workflows/reconciliation-workflow.md` |
@@ -138,6 +139,8 @@ the one reference that matches the task with
 
 | 域 | 对象字典 | 域 | 对象字典 |
 |---|---|---|---|
+| 销售订单 / 出库 / 发货 / 退货 / 报价 | `scm-sales.md` | 采购订单 / 入库 / 收料 / 申请 / 合同 | `scm-purchase.md` |
+| 即时库存 / 调拨 / 盘点 / 批号 / 库龄 | `scm-inventory.md` | 条码 / 扫码 / 备货 / 分拣 | `scm-barcode.md` |
 | 应收 / 应付 / 内部往来 | `finance-ar.md` · `finance-ap.md` | 总账 / 报表 / 合并 / 会计平台 | `finance-gl.md` |
 | 收付款 / 结算 / 票据 / 银企 | `cashier.md` | 费用申请 / 报销 / 借款 | `expense.md` |
 | 生产订单 / 领料 / 入库 / 退料 | `production-mgmt.md` | 计划订单 / MRP / 预测 / 齐套 | `production-plan.md` |
@@ -152,11 +155,9 @@ the one reference that matches the task with
 > **直接 `query_metadata(form_id)`** —— 它本来就是唯一权威，字典只是省一次调用的索引。
 > 这种情况不算出错，也不必向用户报错。
 >
-> ⚠️ **本账套的元数据导出不含销售 / 采购 / 库存（供应链）模块。** 销售订单、采购订单、
-> 销售出库单、采购入库单、发货通知单在对象字典里只有财务/成本视角的**引用视图**
-> （7~12 个字段），**不是**真实表单结构。这几张单据的字段以
-> `references/shared/field-reference.md` 的实测表 + `query_metadata` 为准。
-> 覆盖范围详见 `references/objects/README.md`。
+> **`form_id` 列带 `✅` 的是本账套实测验证过的值**，可直接用；无标记的按表名推导，
+> 大小写可能有出入（名称匹配大小写不敏感，`STK_INSTOCK` 照样能查到 `STK_InStock`）。
+> 两者都与 `query_metadata` 不符时以它返回的 `Id` 为准。
 
 Before assuming a field name is absent, grep this skill's reference files for it
 (whatever search tool your runtime provides). They contain the field names, mappings and

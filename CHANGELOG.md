@@ -5,6 +5,75 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.24.0] - 2026-12-17
+
+### Added — 补齐供应链模块（此前标注为「完全缺失」）
+
+新增 `resources/erp-供应链.html`（430 个对象），对象字典从 1342 涨到 **1750 个对象、
+17 个业务域、755 份字段清单文件**。供应链按「查完之后干什么」切成 4 个域，不按 ERP
+菜单切：
+
+| 域 | 覆盖 |
+|---|---|
+| `scm-sales.md` | 销售订单 / 出库 / 发货 / 退货 / 报价 / 价目 / 折扣 / 协议（含信用管理） |
+| `scm-purchase.md` | 采购申请 / 订单 / 合同 / 收料 / 比价 / 供应商协同 |
+| `scm-inventory.md` | 即时库存 / 调拨 / 盘点 / 批号 / 序列号 / 库龄 / 组织间结算 |
+| `scm-barcode.md` | 条码 / 扫码 / 备货 / 分拣 |
+
+关键变化：**销售订单、采购订单、销售出库单、采购入库单、发货通知单现在有真实表单
+结构**（628 / 385 / 380 / 297 / 337 个字段，含全部单据体与子单据体），不再是财务侧
+7~12 个字段的引用视图。
+
+### Added — `scripts/probe_form_ids.py`：用活账套验证 `form_id`
+
+**`form_id` 与物理表名之间没有函数关系**，这是本版最贵的发现：
+
+| 中文名 | 物理表 | 按表名推 | 实际 |
+|---|---|---|---|
+| 销售订单 | `T_SAL_ORDER` | `SAL_ORDER` ✗ | `SAL_SaleOrder` |
+| 采购订单 | `T_PUR_POORDER` | `PUR_POORDER` ✗ | `PUR_PurchaseOrder` |
+| 收料通知单 | `T_PUR_RECEIVE` | `PUR_RECEIVE` ✗ | `PUR_ReceiveBill` |
+| 直接调拨单 | `T_STK_STKTRANSFERIN` | `STK_STKTRANSFERIN` ✗ | `STK_TransferDirect` |
+
+新增探测脚本：对活账套逐个 `query_metadata`，只接受「返回的中文名与对象名一致」的
+答案（否则宁可不记），结果写入 `objects/verified_form_ids.json`（本账套 917 条）。
+对象字典里带 `✅` 的就是这些值。生成器优先用它，读不到就退化成表名推导 —— 裸仓库
+里照样能跑。
+
+配套 `scripts/mcp_probe.py`：纯标准库的最小 MCP 客户端（无第三方依赖，与生成器一致）。
+
+### Added — `references/workflows/purchase-to-instock-workflow.md`
+
+采购链路（申请 → 订单 → 收料 → 入库 → 退料）的取数路径。文档里**每条查询串都实
+测跑通过**，并记下两个静默失败：
+
+1. **`PUR_MRB` 上「看起来像数量」的键大多恒为 0**：`FBasePOQty`、`FExtAuxUnitQty`、
+   `F_BGP_BaseApplyQty` 等 6 个键在 30 行样本里全为 0，只有 `FBaseReplayQty` 非零
+   （30/30）。不报错、只返回 0，比 500 难发现。
+2. **退料是独立单据、正数**，不是红字入库。「退料以负数进 `STK_InStock`」的旧假设
+   未成立，净入库要显式相减。
+
+### Fixed — 「即时库存」被误判成配置对象，字段清单缺失
+
+`STK_Inventory` 没有 `FBillNo` / `FNumber`，`kind_of` 判成「辅助」，`tier_of` 于是
+降到 cold、不生成字段文件。但它是在手库存的唯一来源、最高频查询对象。新增
+`HOT_REPORT_OBJECTS` 名单（即时库存 / 库存余额 / 收发存汇总 / 批号主档等），把它们
+提到 hot。判据写在名单里，没有去动 `kind_of`。
+
+### Fixed — 字段文件重名去重只做一次，25 份清单被静默覆盖
+
+（同 1.23.0 条目，此处合并说明）生成器把撞名改成 `{form_id}__{domain}` 后仍会撞：
+`KDS_RPT` 有 10 个对象、`ORG_ORGANIZATIONS` 有 4 个都落在同一域。写出 563 份、磁盘
+只剩 538 份。改为循环加序号到唯一。
+
+### Changed — `objects/README.md` 覆盖范围重写
+
+删掉「不含销售 / 采购 / 库存」的警告（已不成立），改为 10 个模块的完整覆盖表，并解释
+`✅` 的含义与刷新流程（`probe_form_ids.py` → `build_object_dictionary.py`）。
+
+`references/shared/object-model.md` 同步更新导出覆盖边界。
+`inventory-analysis-workflow.md` 里「`SAL_OUTSTOCK` 物料字段需验证」改为实测通过。
+
 ## [1.23.0] - 2026-12-17
 
 ### Fixed — 「`form_id` 大小写敏感」是错的（实测推翻，波及 16 处）
@@ -1002,6 +1071,7 @@ no narrating tool calls the user can see ← 压制"调用前说明"
 - `references/periodic-report-workflow.md`, `customization-guide.md`
 - GitHub Actions release workflow: packages `.skill` file on tag push
 
+[1.24.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.23.0...v1.24.0
 [1.23.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.22.0...v1.23.0
 [1.22.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.21.0...v1.22.0
 [1.21.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.20.0...v1.21.0

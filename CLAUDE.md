@@ -32,6 +32,8 @@
 | `kingdee-k3cloud/references/workflows/` | 一个任务一个文件 |
 | `kingdee-k3cloud/references/objects/` | **账套私有**对象字典，脚本生成，gitignore + 打包排除 |
 | `scripts/build_object_dictionary.py` | 从 `resources/*.html`（ERP 元数据导出）生成对象字典 |
+| `scripts/probe_form_ids.py` | 对活账套探名，生成 `verified_form_ids.json`（表名推不出 `form_id`） |
+| `scripts/mcp_probe.py` | 上面两个脚本共用的最小 MCP 客户端（纯标准库） |
 | `scripts/check_references.py` | 校验所有 `references/...` 引用可达（`make refs`） |
 | `scripts/package_skill.sh` | 打 `.skill`，含私有文件泄漏反向校验 |
 | `registry.json` | 版本号，Skill 注册表读取 |
