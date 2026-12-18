@@ -349,8 +349,9 @@ workflow recipes that the tool schema alone does not.
    | **要明细行**（物料/数量/金额/税额） | **两级**，如 `FID ASC, FROWID ASC` |
    | 时间序报表 | `"<日期键> ASC, <头主键> ASC"`，要明细再加行级键 |
 
-   `references/objects/index.md` 的「排序键」列直接标了等级：`⇅` = 两级（取明细用它）、
-   `⇵` = 仅头主键（取明细会错位）、空 = 无。**照抄那一格，不要自己拼。**
+   `references/objects/index.md` 的「排序键」列直接标了等级：`⇅` 两级用它、
+   `⇵` 单实体安全、`❗` 有明细但无可用行级键、`🚫` 本账套查不到。
+   **照抄那一格，不要自己拼。**
    完整规则与实测证据见 `references/shared/large-query-strategy.md` §3.4。
 
    | 键 | 用在哪 | 注意 |
@@ -358,6 +359,10 @@ workflow recipes that the tool schema alone does not.
    | `FROWID` | `order_string` | 每行唯一 GUID，**能扛多表 join**，首选；基础资料/凭证上没有 |
    | `FENTRYID` | `order_string` | 只 join 一张明细表时可用；**join 到第二张就报「列名不明确」** |
    | `FDETAILID` | `order_string` | 只在个别单据的税务/序列号明细上存在 |
+
+   🔴 **两级键有前提：`field_keys` 必须含至少一个单据体字段。** 只查表头字段时
+   `FENTRYID` / `FROWID` 都报 `列名无效` —— 不是键错，是用法错。取明细本来就该带
+   明细字段，所以这个前提自然成立。
 
    ⚠️ 这些行级键**不能**出现在 `field_keys` 里（`FEntryID` 会报「属性没有找到映射」）。
    只知道「有这一列」不够，得实测才知道这张单哪个能用。

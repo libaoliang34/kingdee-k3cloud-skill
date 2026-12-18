@@ -68,6 +68,11 @@ BOILERPLATE = re.compile(
 # 没有单据编号，硬用它会让整批对象报「标识为FBillNo的字段不存在」而被误判成失败。
 HEAD_FIELD_CANDIDATES = ("FBillNo", "FNumber", "FName", "FCode")
 
+# 元数据声明的主键**可能不是物理列**（已知 `BD_OPERATORGROUP` 声明
+# `FOPERATORGROUPID`，实际没有；`ERX_HOMEPAGECONFIG` 声明 `FID` 但服务端内部
+# 报 `列名 'FFORMID' 无效`）。声明的主键排不上时，按这个顺序试替代列。
+FALLBACK_HEAD_KEYS = ("FID", "FENTRYID", "FBILLID", "FMASTERID")
+
 
 def load_builder():
     import importlib.util
@@ -123,7 +128,10 @@ def measure_one(session, rec: dict, head_key: str) -> tuple[str, str, str]:
             "",
         )
     if not anchor:
-        return name, "", "no usable head field"
+        # 表头实体里连一个非记账字段都没有（`SEC_USER` 的别名只有 `FMemo`）。
+        # 这时用**主键本身当 `field_keys`** —— 主键通常不是可投影字段，但个别
+        # 对象（`FUSERID`）行得通；不行就让后面的探测自然失败。
+        anchor = head_key
     fields = [anchor]
     if rec["entities"][1:]:
         fields += entry_probe_fields(rec)
@@ -191,7 +199,29 @@ def measure_one(session, rec: dict, head_key: str) -> tuple[str, str, str]:
             break
 
     if best:
-        return name, best[1], "measured"
+        # 记录**在哪组 field_keys 下测出来的**。这是必须一起传下去的信息：
+        # `FENTRYID` 只在查询 join 到单据体时存在；只取表头字段时它会报
+        # `列名 'FENTRYID' 无效`。丢了这层前提，键就会被误用。
+        return name, best[1], f"measured|{best[0]}"
+
+    # 声明的主键可能是错的（元数据 PK ≠ 物理列）。换成 FID / FENTRYID 再试一轮 ——
+    # 但**替代主键本身也必须验证**，否则会写出 `FENTRYID ASC, FENTRYID ASC` 这种
+    # 重复键（服务端接受，但排序等于只有一个键）。
+    anchor_field = ",".join(combo) or head_key
+    for alt in FALLBACK_HEAD_KEYS:
+        if alt == head_key:
+            continue
+        if errors_of(anchor_field, build_order(alt, None)):
+            continue
+        for row_key in ROW_KEYS:
+            if row_key.lower() == alt.lower():
+                continue  # 同名列当二级键没有意义
+            order = build_order(alt, row_key)
+            if not errors_of(anchor_field, order):
+                # 同样带上 probe_field_keys —— 没有它，这条键无法被复验，
+                # 也说不清「要不要带单据体字段」。
+                return name, order, f"measured|{anchor_field}"
+        return name, build_order(alt, None), f"alt head {alt} (head only)"
 
     head_err = errors_of(",".join(combo), build_order(head_key, None))
     if "未购买" in head_err:
@@ -258,20 +288,24 @@ def main(argv: list[str] | None = None) -> int:
             return rec["name"], "", f"error: {exc}"[:60]
 
     measured: dict[str, str] = {}
+    probe_opts: dict[str, str] = {}
     # 「模块未购买」是第三种状态：`form_id` 存在、`query_metadata` 也成功，但**任何
     # 数据查询都失败**（`名称为"日程管理"的模块/子系统未购买`）。这类不是「没测出
     # 行级键」，而是本账套根本用不了这张单 —— 单独统计，别混进 failed 里当成待补测。
     unlicensed: list[str] = []
     stats = {"row": 0, "head_only": 0, "failed": 0}
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        for name, order, note in pool.map(run, targets):
-            if order:
-                measured[name] = order
-                stats["row" if "," in order else "head_only"] += 1
-            elif note == "unlicensed":
-                unlicensed.append(name)
-            else:
-                stats["failed"] += 1
+        results = list(pool.map(run, targets))
+    for name, order, note in results:
+        if order:
+            measured[name] = order
+            if note.startswith("measured|"):
+                probe_opts[name] = note.split("|", 1)[1]
+            stats["row" if "," in order else "head_only"] += 1
+        elif note == "unlicensed":
+            unlicensed.append(name)
+        else:
+            stats["failed"] += 1
 
     # **实测失败不等于没有排序键。** token 过期、网络抖动、服务端限流都会让整批
     # 返回失败；如果直接覆盖，就会把上一次测好的结果全抹掉（本轮真的踩到过：
@@ -326,9 +360,21 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    # 存成对象：`{"order": "FID ASC, FENTRYID ASC", "needs_entry_field": true}`。
+    # 单字符串无法表达「这个键要求 field_keys 里有单据体字段」这个前提，而那正是
+    # `FENTRYID` 与 `FROWID` 之外最容易踩的边界。
+    payload: dict[str, object] = {}
+    for name, order in sorted(measured.items()):
+        if "," in order:
+            payload[name] = {
+                "order": order,
+                "needs_entry_field": True,
+                "probe_field_keys": probe_opts.get(name, ""),
+            }
+        else:
+            payload[name] = order
     OUT.write_text(
-        json.dumps(dict(sorted(measured.items())), ensure_ascii=False, indent=1) + "\n",
-        encoding="utf-8",
+        json.dumps(payload, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
     )
     print(
         f"head+row: {stats['row']} · head only: {stats['head_only']} · "

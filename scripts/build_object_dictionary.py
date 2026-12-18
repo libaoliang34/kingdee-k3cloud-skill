@@ -295,6 +295,34 @@ def _load_json_map(name: str) -> dict[str, str]:
     return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
 
 
+def _load_order_map(name: str) -> dict[str, str]:
+    """读排序键表，兼容两种格式。
+
+    - 旧格式：`{"销售订单": "FID ASC, FROWID ASC"}`
+    - 新格式：`{"销售订单": {"order": "FID ASC, FROWID ASC", "needs_entry_field": true}}`
+
+    只把 `order` 取出来用；`needs_entry_field` 由渲染层另行提示。两级键**要求
+    查询的 `field_keys` 至少含一个单据体字段**，否则 `FENTRYID` 会报「列名无效」——
+    这不是键错，是用法错，必须在文档里说清楚。
+    """
+    path = Path(__file__).resolve().parent.parent / (
+        "kingdee-k3cloud/references/objects"
+    ) / name
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    out: dict[str, str] = {}
+    for key, val in data.items():
+        if not isinstance(key, str):
+            continue
+        if isinstance(val, str):
+            out[key] = val
+        elif isinstance(val, dict) and isinstance(val.get("order"), str):
+            out[key] = val["order"]
+    return out
+
+
 def kind_of(keys: set[str]) -> str:
     if "FBillNo" in keys:
         return "单据"
@@ -331,7 +359,7 @@ VERIFIED_QUERYABLE: dict[str, str] = _load_json_map("verified_queryable.json")
 
 # 元数据没声明主键、但实测能排序的对象（中文名 → `order_string`）。
 # 大多落在视图上：`V_*` 没有「主外键」段，但物理表往往仍有 `FID` / `FNumber`。
-MEASURED_ORDER: dict[str, str] = _load_json_map("measured_order_string.json")
+MEASURED_ORDER: dict[str, str] = _load_order_map("measured_order_string.json")
 
 
 def candidate_form_id(table: str, name: str = "") -> str:
@@ -423,21 +451,34 @@ def order_string_of(rec: dict) -> str:
 def sort_mark(rec: dict) -> str:
     """排序键的等级标记。比键本身更重要 —— 一眼看出该不该信这一格。
 
-    | 标记 | 含义 |
-    |---|---|
-    | `⇅` | 实测的两级键（头 + 行级），取明细用它就对了 |
-    | `⇵` | 只有头主键，且**该对象没有第二个实体** —— 天然一实体一行，安全 |
-    | `❗` | 只有头主键，但**该对象有条目实体** —— 取明细时会翻页错位，需现场补测 |
-    | 空 | 没有可用的排序列 |
+    | 标记 | 含义 | 该怎么做 |
+    |---|---|---|
+    | `⇅` | 实测的两级键（头 + 行级） | 取明细直接抄 |
+    | `⇵` | 只有头主键，且该对象**只有一个实体** | 天然一实体一行，安全 |
+    | `❗` | 只有头主键，但**该对象有明细实体** | 取明细前必须补测行级键 |
+    | `🚫` | 本账套查不到（模块未购买 / 对象不存在） | 别试，换单或问用户 |
+    | 空 | 没有可用的排序列 | 现场实测 |
 
-    `❗` 是诚实的缺口：这些对象有单据体（明细行），但行级键没测出来（认证中断、或
-    确实没有可用列）。把它们标成 `⇵` 会误导 —— 读者会以为取明细安全。
+    `🚫` 要单独标：这类对象的排序键是从元数据推的，**根本没测过**（也测不了）。
+    把它们混进 `❗` 会让人以为「补测一下就好」，实际是这功能本账案没有。
+
+    `❗` 才是真缺口：测过、但只测到头主键。
     """
+    # 「查不到」要先判 —— 这类对象的 order_string 可能为空（无主键），
+    # 若先判空返回，就永远标不出 `🚫`。
+    if VERIFIED_QUERYABLE.get(rec["name"]) == "false":
+        return "🚫 "
     order = order_string_of(rec)
     if not order:
         return ""
     if "," in order:
         return "⇅ "
+    # 只有头主键。要区分两种截然不同的情况：
+    #   - 实测跑过、确认没有可用行级键（29 个配置类）→ ❗ 需人工判断
+    #   - 根本没测成（`form_id` 不可用，键是从元数据 PK 回退来的）→ 🚫 别试
+    # 混在一起会让读者以为后者也能用。
+    if rec["name"] not in MEASURED_ORDER:
+        return "🚫 "
     has_entry = len(rec["entities"]) >= 2
     return "❗ " if has_entry else "⇵ "
 
@@ -700,19 +741,15 @@ def render_index(recs: list[dict], domains: dict[str, list[dict]]) -> str:
     out.append("")
     n_order = sum(1 for r in recs if order_string_of(r))
     n_two = sum(1 for r in recs if "," in order_string_of(r))
-    n_risky = sum(
-        1
-        for r in recs
-        if order_string_of(r)
-        and "," not in order_string_of(r)
-        and len(r["entities"]) >= 2
-    )
+    n_risky = sum(1 for r in recs if sort_mark(r) == "❗ ")
+    n_unq = sum(1 for r in recs if sort_mark(r) == "🚫 ")
     out.append(
         f"排序键：{n_order} 个对象有（可直接填 `order_string`），"
         f"{len(recs) - n_order} 个没有（视图或导出未声明主键）。"
         f"其中 **{n_two} 个是「单据头 + 行级」两级键**（标 `⇅`，取明细用它们）；"
-        f"{n_risky} 个有明细实体但只测到头主键（标 `❗`，**取明细前须补测行级键**）；"
-        f"其余单实体对象只给头主键（标 `⇵`）即安全。"
+        f"{n_risky} 个有明细实体但只测到头主键（标 `❗`，**取明细前须补测**）；"
+        f"单实体对象只给头主键即安全（标 `⇵`）；"
+        f"{n_unq} 个本账套查不到（标 `🚫`，模块未购买或对象不存在，别试）。"
     )
     out.append("")
     out.append("| 对象 | `form_id` 候选 | 实体表 | 类型 | 日期 | 状态 | 排序键 | 字段数 | 业务域 |")

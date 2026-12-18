@@ -5,6 +5,73 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.27.0] - 2026-12-18
+
+### Fixed — 两级排序键漏了一个前提，导致键被误用
+
+排序键**依赖查询用了哪些字段**。`FENTRYID` / `FROWID` 只在查询 join 到单据体时存在；
+只查表头字段时它们报 `列名 'X' 无效` —— 不是键错，是用法错。而症状与「键不存在」完全
+一样，很容易误判成键有问题。
+
+实测对照（`ABC分配组`）：
+
+| `field_keys` | `FID ASC` | `FID ASC, FENTRYID ASC` |
+|---|---|---|
+| `FNumber`（只有表头） | 可用 | **列名 'FENTRYID' 无效** |
+| `FNumber,FGroupNo`（含单据体） | 可用 | **可用** |
+
+处理：
+
+- `measured_order_string.json` 从「纯字符串」改为对象，记录
+  `{order, needs_entry_field, probe_field_keys}` —— 每条两级键都带上**它是在哪组
+  field_keys 下测出来的**，可复验、可解释；
+- 生成器新增 `_load_order_map()` 兼容两种格式（旧文件仍能读）；
+- 文档补上这条前提：`large-query-strategy.md` §3.4 与 `SKILL.md` 规则 5 第 6 条。
+
+### Fixed — 462 条历史排序键是「幻影键」
+
+用新 token 全量审计旧数据，**461/926 条在真实查询下无效**：
+
+- `FENTITYID`、`FBANKID`、`FPROFITDETAILID`、`FPKID`、`FBASEALLOCATESEQID` 等列
+  **根本不存在**，是旧脚本用错误探测字段「测」出来的；
+- `FID ASC, FId ASC` 这类是**大小写重复**（同一列写两遍），等于只有一级。
+
+全部重测替换。重测后审计：**523/523 条两级键全部实测可用，0 失败**。
+
+### Changed — 排序键标记细化为四档
+
+| 标记 | 含义 | 数量 |
+|---|---|---|
+| `⇅` | 两级键，取明细用它 | 523 |
+| `⇵` | 仅头主键且**只有一个实体** —— 天然一实体一行，安全 | 376 |
+| `❗` | 仅头主键但**有明细实体**，实测确认无可用行级键 | 29 |
+| `🚫` | 本账套**查不到**（模块未购买 / 对象不存在），键是从元数据回退的，别试 | 762 |
+
+`❗` 与 `🚫` 必须分开：前者是「测过、确实没有」，后者是「没测成」。混在一起会让读者
+以为后者也能用。
+
+### Measured — 全部 1750 个对象的最终分类
+
+| 分类 | 数量 |
+|---|---|
+| `⇅` 两级键 | 523 |
+| `⇵` 单实体，头主键即安全 | 376 |
+| `❗` 有明细但无可用行级键 | 29 |
+| `🚫` 查不到（37 模块未购买 + 33 对象不存在 + 视图别名等） | 762 |
+| 无排序键（无主键对象） | 60 |
+
+核心单据全部两级键并实测通过：销售订单 / 采购订单 / 销售出库单 / 采购入库单 /
+应收单 / 生产订单 → `FID ASC, FROWID ASC`；应付单 / 付款单 / 收料通知单 /
+其他入库单 / 收款单 → `FID ASC, FENTRYID ASC`。
+
+### Fixed — 测量脚本支持替代主键
+
+元数据声明的主键可能不是物理列（`BD_OPERATORGROUP` 的 `FOPERATORGROUPID`、
+`ERX_HOMEPAGECONFIG` 服务端内部报 `列名 'FFORMID' 无效`）。新增
+`FALLBACK_HEAD_KEYS`，声明的主键排不上时按 `FID` → `FENTRYID` → `FBILLID` →
+`FMASTERID` 逐个验证，且**替代主键本身也必须验证**（否则会写出
+`FENTRYID ASC, FENTRYID ASC` 这种重复键）。
+
 ## [1.26.1] - 2026-12-17
 
 ### Fixed — 排序键测量脚本的三个假失败源，两级键从 225 → 528
@@ -1266,6 +1333,7 @@ no narrating tool calls the user can see ← 压制"调用前说明"
 - `references/periodic-report-workflow.md`, `customization-guide.md`
 - GitHub Actions release workflow: packages `.skill` file on tag push
 
+[1.27.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.26.1...v1.27.0
 [1.26.1]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.26.0...v1.26.1
 [1.26.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.25.0...v1.26.0
 [1.25.0]: https://github.com/adamzhang1987/kingdee-k3cloud-skill/compare/v1.24.0...v1.25.0
